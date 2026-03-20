@@ -1,10 +1,47 @@
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react'
 
 const API = 'http://172.25.20.210:8002'
 
 export function useStream() {
   const [items, setItems] = useState([])
   const esRef = useRef(null)
+  const polledIds = useRef(new Set())
+
+  // Poll DB every 5s for webhook-delivered items
+  useEffect(() => {
+    const businessId = '1719d1cd-24b7-46da-92e8-d732995fc64c'
+    const poll = async () => {
+      try {
+        const r = await fetch(`${API}/api/items?business_id=${businessId}&limit=20`)
+        if (!r.ok) return
+        const data = await r.json()
+        const dbItems = Array.isArray(data) ? data : (data.items || [])
+        setItems(prev => {
+          const existingIds = new Set(prev.map(i => i.id))
+          const newItems = dbItems
+            .filter(i => !existingIds.has(i.id) && !polledIds.current.has(i.id))
+            .map(i => ({
+              id:            i.id,
+              status:        i.status,
+              agents:        ['triage','context','research','draft','quality','router'],
+              original_text: i.original_text,
+              category:      i.category,
+              urgency:       i.urgency,
+              quality_score: i.quality_score,
+              route:         i.route,
+              draft_response: i.draft_response,
+              created_at:    i.created_at,
+              source:        'webhook',
+            }))
+          newItems.forEach(i => polledIds.current.add(i.id))
+          return newItems.length > 0 ? [...newItems, ...prev] : prev
+        })
+      } catch {}
+    }
+    poll()
+    const id = setInterval(poll, 5000)
+    return () => clearInterval(id)
+  }, [])
 
   const submit = useCallback((businessId, text, itemType = 'email') => {
     const tempId = 'temp-' + Math.random().toString(36).slice(2) + '-' + Date.now()
