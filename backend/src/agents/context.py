@@ -1,7 +1,14 @@
 """
-Context Agent
-RAG retrieval over the business FAISS knowledge base.
-No LLM call — pure retrieval. Fast.
+Context Agent v2 — Hybrid RAG
+BM25 keyword search + FAISS semantic search → Cohere reranking.
+No LLM call needed — pure retrieval. Fast.
+
+Pipeline:
+  1. BM25 search (keyword exact match) → top 20
+  2. FAISS search (semantic similarity) → top 20  
+  3. Reciprocal Rank Fusion → merge both ranked lists
+  4. Cohere Rerank → top 5 final passages
+  5. Store in state["kb_passages"] with page/source metadata
 """
 from __future__ import annotations
 import logging
@@ -13,30 +20,20 @@ from src.agents.state import AgentState
 
 logger = logging.getLogger(__name__)
 
-# KB base path — one folder per business
-KB_BASE = Path(os.getenv("KB_BASE_PATH", "/app/data/kb"))
 
-# Lazy-loaded embedding model
-_embedding_model = None
+def _hybrid_search(query: str, business_id: str, k: int = 5) -> list[dict]:
+    """
+    Hybrid BM25 + FAISS with Reciprocal Rank Fusion and optional Cohere reranking.
+    Returns list of {text, score, source, page} dicts.
+    """
+    kb_base = os.getenv("KB_BASE_PATH", "/app/data/kb")
+    index_path = Path(kb_base) / business_id / "faiss_index"
+    bm25_path  = Path(kb_base) / business_id / "bm25_index.pkl"
 
+    if not index_path.exists():
+        return []
 
-def _get_embedding_model():
-    global _embedding_model
-    if _embedding_model is None:
-        from sentence_transformers import SentenceTransformer
-        logger.info("[CONTEXT] Loading embedding model...")
-        _embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
-        logger.info("[CONTEXT] Embedding model loaded")
-    return _embedding_model
-
-
-def _get_vectorstore(business_id: str):
-    """Load FAISS vectorstore for a business. Returns None if no KB exists yet."""
-    kb_path = KB_BASE / business_id
-    if not kb_path.exists():
-        logger.warning(f"[CONTEXT] No KB found for business {business_id}")
-        return None
-
+    # --- FAISS semantic search ---
     try:
         from langchain_community.vectorstores import FAISS
         from langchain_community.embeddings import HuggingFaceEmbeddings
@@ -46,62 +43,141 @@ def _get_vectorstore(business_id: str):
             model_kwargs={"device": "cpu"},
         )
         vs = FAISS.load_local(
-            str(kb_path),
-            embeddings,
-            allow_dangerous_deserialization=True,
+            str(index_path), embeddings, allow_dangerous_deserialization=True
         )
-        return vs
+        semantic_docs = vs.similarity_search_with_score(query, k=20)
+        semantic_results = [
+            {
+                "text":   doc.page_content,
+                "score":  1 / (1 + score),  # L2 → similarity
+                "source": doc.metadata.get("source", "KB"),
+                "page":   doc.metadata.get("page", None),
+                "rank":   i,
+            }
+            for i, (doc, score) in enumerate(semantic_docs)
+        ]
     except Exception as e:
-        logger.error(f"[CONTEXT] Failed to load KB for {business_id}: {e}")
-        return None
+        logger.warning(f"[CONTEXT] FAISS search failed: {e}")
+        semantic_results = []
+
+    # --- BM25 keyword search ---
+    bm25_results = []
+    if bm25_path.exists():
+        try:
+            import pickle
+            from rank_bm25 import BM25Okapi
+
+            with open(bm25_path, "rb") as f:
+                bm25_data = pickle.load(f)
+
+            bm25 = bm25_data["bm25"]
+            corpus = bm25_data["corpus"]  # list of {text, source, page}
+
+            tokenized_query = query.lower().split()
+            scores = bm25.get_scores(tokenized_query)
+
+            # Get top 20 by BM25 score
+            top_indices = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:20]
+            bm25_results = [
+                {
+                    "text":   corpus[i]["text"],
+                    "score":  float(scores[i]),
+                    "source": corpus[i].get("source", "KB"),
+                    "page":   corpus[i].get("page", None),
+                    "rank":   rank,
+                }
+                for rank, i in enumerate(top_indices)
+                if scores[i] > 0
+            ]
+        except Exception as e:
+            logger.warning(f"[CONTEXT] BM25 search failed: {e}")
+
+    # --- Reciprocal Rank Fusion ---
+    # Merge semantic and BM25 results, deduplicate by text snippet
+    rrf_scores: dict[str, dict] = {}
+
+    for result in semantic_results:
+        key = result["text"][:100]  # dedupe key
+        rrf_scores[key] = result.copy()
+        rrf_scores[key]["rrf"] = 1 / (60 + result["rank"])
+
+    for result in bm25_results:
+        key = result["text"][:100]
+        if key in rrf_scores:
+            rrf_scores[key]["rrf"] += 1 / (60 + result["rank"])
+        else:
+            rrf_scores[key] = result.copy()
+            rrf_scores[key]["rrf"] = 1 / (60 + result["rank"])
+
+    merged = sorted(rrf_scores.values(), key=lambda x: x["rrf"], reverse=True)[:20]
+
+    if not merged:
+        return []
+
+    # --- Cohere Reranking (free tier: 1000 calls/month) ---
+    cohere_key = os.getenv("COHERE_API_KEY")
+    if cohere_key and len(merged) > 3:
+        try:
+            import cohere
+            co = cohere.Client(cohere_key)
+            docs = [m["text"][:512] for m in merged]
+            rerank_response = co.rerank(
+                model="rerank-english-v3.0",
+                query=query,
+                documents=docs,
+                top_n=min(k, len(docs)),
+            )
+            reranked = []
+            for hit in rerank_response.results:
+                doc = merged[hit.index].copy()
+                doc["score"]    = float(hit.relevance_score)
+                doc["reranked"] = True
+                reranked.append(doc)
+            logger.info(f"[CONTEXT] Cohere reranking applied, top score: {reranked[0]['score']:.3f}")
+            return reranked[:k]
+        except Exception as e:
+            logger.warning(f"[CONTEXT] Cohere reranking failed (using RRF): {e}")
+
+    # Return top k from RRF without reranking
+    return [
+        {
+            "text":   m["text"],
+            "score":  m.get("rrf", m["score"]),
+            "source": m["source"],
+            "page":   m.get("page"),
+        }
+        for m in merged[:k]
+    ]
 
 
 def context_agent(state: AgentState) -> AgentState:
     t0 = time.time()
-    logger.info(f"[CONTEXT] item_id={state['item_id']}")
-
+    logger.info(f"[CONTEXT] item_id={state['item_id']} business={state['business_id']}")
     state["current_agent"] = "context"
-    state["kb_passages"]   = []
 
     try:
-        vs = _get_vectorstore(state["business_id"])
+        # Build search query from original text + triage category
+        query_parts = [state["original_text"][:500]]
+        if state.get("category"):
+            query_parts.append(state["category"])
+        query = " ".join(query_parts)
 
-        if vs is None:
-            logger.info("[CONTEXT] No KB available — skipping retrieval")
-            return state
+        passages = _hybrid_search(query, state["business_id"], k=5)
 
-        # Build search query from original text (first 500 chars)
-        query = state["original_text"][:500]
-
-        # Add category hint if triage already ran
-        if state.get("category") and state["category"] != "unknown":
-            query = f"[{state['category']}] {query}"
-
-        docs_and_scores = vs.similarity_search_with_score(query, k=5)
-
-        passages = []
-        for doc, score in docs_and_scores:
-            # FAISS returns L2 distance — convert to similarity (lower = better)
-            similarity = float(1.0 / (1.0 + score))
-            passages.append({
-                "text":       doc.page_content[:800],
-                "score":      round(similarity, 3),
-                "source":     doc.metadata.get("source", "unknown"),
-                "source_type": doc.metadata.get("source_type", "upload"),
-            })
-
-        # Sort by score descending
-        passages.sort(key=lambda x: x["score"], reverse=True)
-        state["kb_passages"] = passages
-
-        logger.info(
-            f"[CONTEXT] found {len(passages)} passages, "
-            f"top score={passages[0]['score']:.3f} "
-            f"elapsed={time.time()-t0:.2f}s"
-        )
+        if passages:
+            state["kb_passages"] = passages
+            logger.info(
+                f"[CONTEXT] Found {len(passages)} passages, "
+                f"top score={passages[0]['score']:.3f} "
+                f"elapsed={time.time()-t0:.2f}s"
+            )
+        else:
+            state["kb_passages"] = []
+            logger.info(f"[CONTEXT] No KB found for business {state['business_id']}")
 
     except Exception as e:
         logger.error(f"[CONTEXT] error: {e}")
+        state["kb_passages"] = []
         state["error"] = f"context: {e}"
 
     return state

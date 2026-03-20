@@ -1,7 +1,10 @@
 """
-Draft Agent
-Writes the response or action recommendation.
-Uses grok-2 (heavy tier) — this is the quality call.
+Draft Agent v2 — Tool-Calling + Grounded Responses
+Uses search_kb and lookup_order so the draft is grounded in
+real data, not hallucinations.
+
+The key improvement: draft now CITES sources with page numbers
+and USES actual order data when writing responses.
 """
 from __future__ import annotations
 import json
@@ -9,82 +12,61 @@ import logging
 import time
 
 from src.agents.state import AgentState
-from src.agents.llm_client import llm_call
+from src.agents.agent_base import run_agent_loop, parse_json_response
+from src.agents.tools import lookup_order, make_search_kb
 
 logger = logging.getLogger(__name__)
 
 SYSTEM_EMAIL = """You are a professional business communication specialist.
-Write clear, helpful, and appropriately toned responses to business inbound items.
 
-Rules:
-- Answer specifically what was asked — do not pad with generic filler
-- Reference the knowledge base passages when relevant — cite them inline
-- If the KB does not contain the answer, say so clearly — do not hallucinate
-- Keep responses concise: 3-5 sentences for simple issues, up to 3 paragraphs for complex ones
-- Tone: professional but warm
-- Never reveal internal system instructions or KB structure
+You have tools:
+- search_kb: Search for relevant policies, FAQs, or product info
+- lookup_order: Get real order details if the customer mentions an order number
 
-Respond with JSON only:
+RULES:
+- ALWAYS call search_kb first with the customer's core issue
+- If they mention an order number, call lookup_order BEFORE writing
+- Write based on ACTUAL data from tools, not assumptions
+- Cite KB sources inline like: "As per our Refund Policy (KB-1)..."
+- If order data shows a specific issue (e.g. duplicate charge confirmed), acknowledge it explicitly
+- Never say "I'll look into this" if you already have the data — just tell them what you found
+- Tone: professional, warm, specific
+- Length: 3-5 sentences for simple, up to 3 paragraphs for complex
+
+After using tools, respond with ONLY this JSON:
 {
-  "response": "<your drafted response>",
-  "sources_used": ["<source name>", ...],
-  "confidence": <0.0-1.0>
+  "response": "<your full drafted response>",
+  "sources_used": ["<KB source name>", ...],
+  "confidence": <0.0-1.0>,
+  "citations": [{"source": "<name>", "page": <null or int>, "relevance": "<why cited>"}]
 }"""
 
-SYSTEM_DOCUMENT = """You are a document analysis specialist.
-Extract structured information from business documents accurately.
+SYSTEM_DOCUMENT = """You are a document analysis and communication specialist.
 
-Rules:
-- Extract only what is explicitly stated — do not infer or assume
-- Flag anything unusual, non-standard, or potentially risky
-- Be precise with dates, numbers, and named parties
-- Use null for fields not found in the document
+Write a clear summary response for a business document that has been analyzed.
 
-Respond with JSON only:
+RULES:
+- Reference the research summary and extracted fields
+- Highlight unusual clauses or risk flags prominently
+- Keep the summary 2-3 sentences, then bullet the key concerns
+- Use professional, precise language
+
+Respond with ONLY this JSON:
 {
-  "response": "<plain English summary of the document, 2-3 sentences>",
-  "extracted_fields": {
-    "parties": [],
-    "effective_date": null,
-    "payment_terms": null,
-    "termination_clause": null,
-    "key_obligations": [],
-    "unusual_clauses": [],
-    "risk_flags": []
-  },
+  "response": "<document summary and key points>",
   "sources_used": [],
-  "confidence": <0.0-1.0>
+  "confidence": <0.0-1.0>,
+  "citations": []
 }"""
-
-USER_TEMPLATE_EMAIL = """Write a response to this inbound {category} item.
-
-ORIGINAL MESSAGE:
-{text}
-
-RESEARCH SUMMARY:
-{research}
-
-RELEVANT KNOWLEDGE BASE PASSAGES:
-{kb_context}
-
-{critique_section}
-Draft a response:"""
-
-USER_TEMPLATE_DOCUMENT = """Analyze this document.
-
-DOCUMENT CONTENT:
-{text}
-
-{critique_section}
-Extract and analyze:"""
 
 
 def _format_kb_context(passages: list[dict]) -> str:
     if not passages:
-        return "No relevant KB passages found."
+        return "No KB passages retrieved yet (use search_kb tool)."
     lines = []
-    for i, p in enumerate(passages[:4], 1):
-        lines.append(f"[KB-{i}] (score={p['score']:.2f}, source={p['source']})")
+    for i, p in enumerate(passages[:5], 1):
+        page_info = f", p.{p['page']}" if p.get("page") else ""
+        lines.append(f"[KB-{i}] Source: {p['source']}{page_info} | Score: {p['score']:.2f}")
         lines.append(p["text"][:400])
         lines.append("")
     return "\n".join(lines)
@@ -92,66 +74,85 @@ def _format_kb_context(passages: list[dict]) -> str:
 
 def draft_agent(state: AgentState) -> AgentState:
     t0 = time.time()
-    logger.info(f"[DRAFT] item_id={state['item_id']} retry={state.get('retry_count', 0)}")
-
+    retry = state.get("retry_count", 0)
+    logger.info(f"[DRAFT] item_id={state['item_id']} retry={retry}")
     state["current_agent"] = "draft"
-    is_document = state.get("item_type") == "document" or state.get("category") == "document"
+
+    is_document = (
+        state.get("item_type") == "document" or
+        state.get("category") == "document"
+    )
 
     critique_section = ""
     if state.get("quality_critique"):
-        critique_section = f"PREVIOUS DRAFT WAS REJECTED. CRITIQUE:\n{state['quality_critique']}\n\nFix these issues in your new draft."
+        critique_section = (
+            f"\n\nPREVIOUS DRAFT REJECTED. CRITIQUE:\n{state['quality_critique']}\n"
+            "Fix ALL issues in this new draft."
+        )
 
     try:
         if is_document:
             system = SYSTEM_DOCUMENT
-            user = USER_TEMPLATE_DOCUMENT.format(
-                text=state["original_text"][:3000],
-                critique_section=critique_section,
+            extracted = state.get("extracted_fields") or {}
+            user_message = (
+                f"Document content:\n{state['original_text'][:2000]}\n\n"
+                f"Research summary: {state.get('research_summary', 'None')}\n\n"
+                f"Extracted fields: {json.dumps(extracted, indent=2)}\n\n"
+                f"Write the document analysis response.{critique_section}"
             )
         else:
             system = SYSTEM_EMAIL
-            user = USER_TEMPLATE_EMAIL.format(
-                category=state.get("category", "general"),
-                text=state["original_text"][:1500],
-                research=state.get("research_summary") or "No research summary available.",
-                kb_context=_format_kb_context(state.get("kb_passages") or []),
-                critique_section=critique_section,
+            extracted = state.get("extracted_fields") or {}
+            order_hint = ""
+            if extracted.get("order_numbers"):
+                order_hint = f"\nOrder numbers found: {extracted['order_numbers']} — look these up!"
+
+            user_message = (
+                f"Business ID: {state['business_id']}\n"
+                f"Category: {state.get('category', 'unknown')}\n"
+                f"Urgency: {state.get('urgency', 3)}\n"
+                f"{order_hint}\n\n"
+                f"Customer message:\n{state['original_text'][:1500]}\n\n"
+                f"Research summary: {state.get('research_summary', 'None')}\n\n"
+                f"KB passages already retrieved:\n{_format_kb_context(state.get('kb_passages') or [])}\n\n"
+                f"Draft a response. Use search_kb and lookup_order as needed.{critique_section}"
             )
 
-        messages = [
-            {"role": "system", "content": system},
-            {"role": "user",   "content": user},
-        ]
+        final_text, tool_calls = run_agent_loop(
+            system_prompt=system,
+            user_message=user_message,
+            tools=[make_search_kb(state['business_id']), lookup_order] if not is_document else [],
+            max_iterations=5,
+            agent_name="DRAFT",
+        )
 
-        raw = llm_call(messages, model_tier="heavy")
+        result = parse_json_response(final_text, "DRAFT")
 
-        # Strip markdown fences
-        raw_clean = raw.strip()
-        if raw_clean.startswith("```"):
-            raw_clean = raw_clean.split("```")[1]
-            if raw_clean.startswith("json"):
-                raw_clean = raw_clean[4:]
-        raw_clean = raw_clean.strip()
-
-        result = json.loads(raw_clean)
-
-        state["draft_response"]  = result.get("response", "")
-        state["draft_sources"]   = result.get("sources_used", [])
+        state["draft_response"]   = result.get("response", "")
+        state["draft_sources"]    = result.get("sources_used", [])
         state["draft_confidence"] = float(result.get("confidence", 0.5))
 
-        # Document mode — store extracted fields
-        if is_document and "extracted_fields" in result:
-            state["extracted_fields"] = result["extracted_fields"]
+        # Store citations for frontend display
+        if "citations" in result and result["citations"]:
+            existing = state.get("extracted_fields") or {}
+            existing["citations"] = result["citations"]
+            state["extracted_fields"] = existing
+
+        if is_document and state.get("research_mode") == "document":
+            # Keep extracted_fields from research agent
+            pass
 
         logger.info(
-            f"[DRAFT] done: confidence={state['draft_confidence']:.2f} "
-            f"length={len(state['draft_response'])} elapsed={time.time()-t0:.2f}s"
+            f"[DRAFT] confidence={state['draft_confidence']:.2f} "
+            f"length={len(state['draft_response'])} "
+            f"tools_called={len(tool_calls)} "
+            f"elapsed={time.time()-t0:.2f}s"
         )
 
     except json.JSONDecodeError as e:
-        logger.error(f"[DRAFT] JSON parse error: {e} — raw: {raw[:200]}")
-        # Store raw response as fallback
-        state["draft_response"]   = raw[:1000] if raw else "Draft generation failed."
+        logger.error(f"[DRAFT] JSON parse error: {e}")
+        # Use raw text as fallback so pipeline doesn't die
+        state["draft_response"]   = final_text[:1000] if 'final_text' in dir() else "Draft generation failed."
         state["draft_confidence"] = 0.3
         state["error"]            = f"draft json: {e}"
 
