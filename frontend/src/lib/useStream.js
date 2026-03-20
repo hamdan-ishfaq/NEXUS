@@ -9,7 +9,7 @@ export function useStream() {
 
   // Poll DB every 5s for webhook-delivered items
   useEffect(() => {
-    const businessId = '1719d1cd-24b7-46da-92e8-d732995fc64c'
+    const businessId = 'c73b1e56-f846-4938-b318-62c769a193b5'
     const poll = async () => {
       try {
         const r = await fetch(`${API}/api/items?business_id=${businessId}&limit=20`)
