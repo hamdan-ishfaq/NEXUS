@@ -150,3 +150,46 @@ def run_pipeline(
     )
 
     return final_state
+def stream_pipeline(
+    item_id:       str,
+    business_id:   str,
+    original_text: str,
+    item_type:     str = "email",
+):
+    """
+    Stream the pipeline node-by-node.
+    Yields (agent_name, partial_state) after each node completes.
+    Use this for SSE endpoints.
+    """
+    initial_state: AgentState = {
+        "item_id":          item_id,
+        "business_id":      business_id,
+        "original_text":    original_text,
+        "item_type":        item_type,
+        "category":         None,
+        "urgency":          None,
+        "triage_confidence": None,
+        "triage_reasoning": None,
+        "kb_passages":      None,
+        "historical_items": None,
+        "research_summary": None,
+        "extracted_fields": None,
+        "research_mode":    None,
+        "draft_response":   None,
+        "draft_sources":    None,
+        "draft_confidence": None,
+        "quality_score":    None,
+        "quality_critique": None,
+        "retry_count":      0,
+        "route":            None,
+        "route_reason":     None,
+        "error":            None,
+        "current_agent":    None,
+    }
+
+    graph = get_graph()
+
+    # graph.stream() yields {node_name: state_after_node} for each step
+    for chunk in graph.stream(initial_state):
+        for node_name, state in chunk.items():
+            yield node_name, state
