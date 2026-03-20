@@ -210,3 +210,10 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             yield session
         finally:
             await session.close()
+
+
+def AsyncSessionLocal():
+    """Alias so routers can do: async with AsyncSessionLocal() as session."""
+    if async_session_maker is None:
+        raise RuntimeError("DB not initialised — call init_db() first")
+    return async_session_maker()
