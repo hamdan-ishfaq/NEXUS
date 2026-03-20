@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+*.egg-info/
+dist/
+build/
+
+# uv
+.uv/
+
+# Env
+.env
+*.env
+!.env.example
+
+# Data (never commit model weights or KB data)
+data/kb/*/
+!data/kb/.gitkeep
+*.faiss
+*.pkl
+*.bin
+*.safetensors
+
+# HuggingFace cache
+*.cache/
+
+# Logs
+*.log
+logs/
+
+# Docker
+.docker/
+
+# OS
+.DS_Store
+Thumbs.db
+*.Zone.Identifier
+
+# Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Test artifacts
+.pytest_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# IDE
+.vscode/
+.idea/
+*.swp
