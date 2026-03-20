@@ -1,0 +1,185 @@
+import { motion, AnimatePresence } from 'framer-motion'
+
+const AGENTS = ['triage', 'context', 'research', 'draft', 'quality', 'router']
+
+const AGENT_LABELS = {
+  triage:   'TRIAGE',
+  context:  'CONTEXT',
+  research: 'RESEARCH',
+  draft:    'DRAFT',
+  quality:  'QUALITY',
+  router:   'ROUTE',
+}
+
+const CATEGORY_COLORS = {
+  billing:     'text-amber  border-amber/30  bg-amber/5',
+  support:     'text-cyan   border-cyan/30   bg-cyan/5',
+  sales:       'text-green  border-green/30  bg-green/5',
+  complaint:   'text-red    border-red/30    bg-red/5',
+  partnership: 'text-purple border-purple/30 bg-purple/5',
+  unknown:     'text-muted2 border-muted/30  bg-muted/5',
+}
+
+const URGENCY_DOTS = {
+  1: 'bg-green',
+  2: 'bg-teal',
+  3: 'bg-amber',
+  4: 'bg-red/70',
+  5: 'bg-red',
+}
+
+export default function PipelineCard({ item, onApprove, onReject }) {
+  const isStreaming = item.status === 'streaming'
+  const isAuto     = item.status === 'auto_handled'
+  const isHuman    = item.status === 'pending_human'
+  const isApproved = item.status === 'approved'
+  const isError    = item.status === 'error'
+
+  const category = item.category?.replace('ItemCategory.', '').toLowerCase() ?? 'unknown'
+  const catClass  = CATEGORY_COLORS[category] ?? CATEGORY_COLORS.unknown
+
+  return (
+    <motion.div
+      layout
+      initial={{ opacity: 0, y: 24, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: -12, scale: 0.97 }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+      className="relative rounded-xl border border-b1 bg-s1/80 backdrop-blur-sm overflow-hidden"
+    >
+      {/* Top glow line */}
+      <div className={`h-px w-full ${isAuto ? 'bg-gradient-to-r from-transparent via-green to-transparent' : isHuman ? 'bg-gradient-to-r from-transparent via-amber to-transparent' : isStreaming ? 'bg-gradient-to-r from-transparent via-cyan to-transparent animate-pulse' : 'bg-b1'}`} />
+
+      <div className="p-5">
+        {/* Header row */}
+        <div className="flex items-start justify-between gap-4 mb-4">
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-mono text-muted mb-1 truncate">
+              {item.id?.slice(0, 8)}...
+            </p>
+            <p className="text-sm text-text leading-snug line-clamp-2">
+              {item.original_text}
+            </p>
+          </div>
+
+          <div className="flex flex-col items-end gap-2 shrink-0">
+            {/* Status badge */}
+            <span className={`font-mono text-[9px] tracking-widest px-2 py-1 rounded border ${
+              isAuto     ? 'text-green  border-green/30  bg-green/5'  :
+              isHuman    ? 'text-amber  border-amber/30  bg-amber/5'  :
+              isApproved ? 'text-cyan   border-cyan/30   bg-cyan/5'   :
+              isError    ? 'text-red    border-red/30    bg-red/5'    :
+              'text-muted2 border-muted/30 bg-muted/5 animate-pulse'
+            }`}>
+              {isAuto ? 'AUTO' : isHuman ? 'REVIEW' : isApproved ? 'APPROVED' : isError ? 'ERROR' : 'PROCESSING'}
+            </span>
+
+            {/* Urgency */}
+            {item.urgency && (
+              <div className="flex items-center gap-1">
+                {[1,2,3,4,5].map(n => (
+                  <div key={n} className={`w-1.5 h-1.5 rounded-full ${n <= item.urgency ? URGENCY_DOTS[item.urgency] : 'bg-b2'}`} />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Agent pipeline progress */}
+        <div className="flex items-center gap-1 mb-4">
+          {AGENTS.map((agent, i) => {
+            const done    = item.agents?.includes(agent)
+            const active  = isStreaming && item.agents?.length === i
+            return (
+              <div key={agent} className="flex items-center gap-1 flex-1">
+                <div className="flex-1">
+                  <motion.div
+                    initial={false}
+                    animate={{
+                      backgroundColor: done ? '#34d399' : active ? '#38bdf8' : '#1d222a',
+                      opacity: done ? 1 : active ? 1 : 0.4,
+                    }}
+                    transition={{ duration: 0.3 }}
+                    className="h-0.5 w-full rounded-full"
+                  />
+                  <p className={`font-mono text-[7px] tracking-wider mt-1 ${done ? 'text-green' : active ? 'text-cyan animate-pulse' : 'text-muted'}`}>
+                    {AGENT_LABELS[agent]}
+                  </p>
+                </div>
+                {i < AGENTS.length - 1 && (
+                  <div className={`w-1 h-0.5 rounded ${done ? 'bg-green/40' : 'bg-b2'}`} />
+                )}
+              </div>
+            )
+          })}
+        </div>
+
+        {/* Meta row */}
+        {(item.category || item.quality_score) && (
+          <div className="flex items-center gap-2 mb-4">
+            {item.category && (
+              <span className={`font-mono text-[9px] tracking-widest px-2 py-0.5 rounded border ${catClass}`}>
+                {category.toUpperCase()}
+              </span>
+            )}
+            {item.quality_score && (
+              <span className="font-mono text-[9px] text-muted2">
+                Q: <span className="text-green">{(item.quality_score * 100).toFixed(0)}%</span>
+              </span>
+            )}
+            {item.route && (
+              <span className="font-mono text-[9px] text-muted2 ml-auto">
+                → <span className={item.route === 'auto' ? 'text-green' : 'text-amber'}>{item.route.toUpperCase()}</span>
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Draft preview */}
+        <AnimatePresence>
+          {item.draft_response && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.35 }}
+              className="overflow-hidden"
+            >
+              <div className="bg-s2 border border-b1 rounded-lg p-3 mb-3">
+                <p className="font-mono text-[9px] text-muted tracking-widest mb-2">DRAFT RESPONSE</p>
+                <p className="text-xs text-muted2 leading-relaxed line-clamp-3">
+                  {item.draft_response}
+                </p>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Human review actions */}
+        <AnimatePresence>
+          {isHuman && onApprove && (
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              className="flex gap-2"
+            >
+              <button
+                onClick={() => onApprove(item.id)}
+                className="flex-1 py-2 px-3 rounded-lg border border-green/30 bg-green/5 text-green font-mono text-[10px] tracking-widest hover:bg-green/10 hover:border-green/50 transition-all duration-200"
+              >
+                APPROVE
+              </button>
+              <button
+                onClick={() => onReject(item.id)}
+                className="flex-1 py-2 px-3 rounded-lg border border-red/30 bg-red/5 text-red font-mono text-[10px] tracking-widest hover:bg-red/10 hover:border-red/50 transition-all duration-200"
+              >
+                REJECT
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </motion.div>
+  )
+}
