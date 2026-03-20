@@ -102,21 +102,45 @@ async def add_kb_doc(business_id: str, body: AddKBDocRequest):
         if not biz:
             raise HTTPException(status_code=404, detail="Business not found")
 
+        import asyncio, os
+        from pathlib import Path
+        from src.services.kb_service import build_index
+
+        doc_id = uuid.uuid4()
+        # Save content to disk
+        raw_dir = Path(os.getenv("KB_BASE_PATH", "/app/data/kb")) / business_id / "raw"
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        filename = f"{doc_id}.txt"
+        (raw_dir / filename).write_text(f"{body.title}\n\n{body.content}")
+
         doc = KBDoc(
-            id=uuid.uuid4(),
+            id=doc_id,
             business_id=uuid.UUID(business_id),
-            title=body.title,
-            content=body.content,
-            doc_type=body.doc_type,
-            embedding=None,   # FAISS indexing happens async — next commit
+            filename=filename,
+            source_type=body.doc_type,
+            chunk_count=0,
         )
         session.add(doc)
         await session.commit()
         await session.refresh(doc)
+
+        # Rebuild FAISS index with all raw files for this business
+        all_files = list(raw_dir.glob("*.txt"))
+        docs_for_index = []
+        for f in all_files:
+            text = f.read_text()
+            parts = text.split("\n\n", 1)
+            docs_for_index.append({
+                "title":    parts[0] if len(parts) > 1 else f.stem,
+                "content":  parts[1] if len(parts) > 1 else text,
+                "doc_type": body.doc_type,
+            })
+        await asyncio.get_event_loop().run_in_executor(None, build_index, business_id, docs_for_index)
+
         return KBDocResponse(
             id=str(doc.id),
-            title=doc.title,
-            doc_type=doc.doc_type,
+            title=body.title,
+            doc_type=body.doc_type,
             created_at=doc.created_at,
         )
 

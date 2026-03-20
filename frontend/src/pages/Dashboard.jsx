@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import PipelineCard from '../components/PipelineCard'
+import KBPanel from '../components/KBPanel'
 import { useStream } from '../lib/useStream'
 
 const BUSINESS_ID = '1719d1cd-24b7-46da-92e8-d732995fc64c'
@@ -150,6 +151,9 @@ export default function Dashboard() {
                   <p className="text-center font-mono text-[8px] text-muted mt-2">⌘ + Enter to submit</p>
                 </div>
               </motion.div>
+
+              {/* KB Panel */}
+              <KBPanel businessId={BUSINESS_ID} />
 
               {/* Pipeline legend */}
               <motion.div
