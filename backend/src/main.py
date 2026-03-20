@@ -14,6 +14,7 @@ from src.db import init_db, close_db
 from src.routers.items import router as items_router
 from src.routers.businesses import router as businesses_router
 from src.routers.stream import router as stream_router
+from src.routers.documents import router as documents_router
 
 
 @asynccontextmanager
@@ -42,6 +43,7 @@ app.add_middleware(
 app.include_router(items_router)
 app.include_router(businesses_router)
 app.include_router(stream_router)
+app.include_router(documents_router)
 
 
 @app.get("/health")
