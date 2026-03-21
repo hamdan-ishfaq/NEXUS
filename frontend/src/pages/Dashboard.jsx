@@ -4,8 +4,9 @@ import PipelineCard from '../components/PipelineCard'
 import KBPanel from '../components/KBPanel'
 import DocumentIntelligence from '../components/DocumentIntelligence'
 import { useStream } from '../lib/useStream'
+import AnalyticsTab from '../components/AnalyticsTab'
 
-const BUSINESS_ID = '1719d1cd-24b7-46da-92e8-d732995fc64c'
+const BUSINESS_ID = 'c73b1e56-f846-4938-b318-62c769a193b5'
 
 const SAMPLE_INPUTS = [
   "Hi, I was charged twice for my subscription this month. Order #4521. Please help.",
@@ -98,6 +99,7 @@ export default function Dashboard() {
                   { key: 'inbox', label: 'INBOX'     },
                   { key: 'docs',  label: 'DOCUMENTS'  },
                   { key: 'kb',    label: 'KNOWLEDGE'  },
+                  { key: 'stats', label: 'ANALYTICS'  },
                 ].map(t => (
                   <button
                     key={t.key}
@@ -204,6 +206,16 @@ export default function Dashboard() {
               )}
 
               {/* KNOWLEDGE BASE TAB */}
+              {tab === 'stats' && (
+                <motion.div
+                  initial={{ opacity: 0, x: -20 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ duration: 0.4 }}
+                >
+                  <AnalyticsTab businessId={BUSINESS_ID} />
+                </motion.div>
+              )}
+
               {tab === 'kb' && (
                 <motion.div
                   initial={{ opacity: 0, x: -20 }}
