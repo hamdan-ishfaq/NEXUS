@@ -7,8 +7,8 @@ import SharePanel from '../components/SharePanel'
 import GmailPanel from '../components/GmailPanel'
 import Analytics from '../components/Analytics'
 import { useStream } from '../lib/useStream'
+import { useAuth } from '../lib/AuthContext'
 
-const BUSINESS_ID = 'c73b1e56-f846-4938-b318-62c769a193b5'
 
 const SAMPLE_INPUTS = [
   "Hi, I was charged twice for my subscription this month. Order #4521. Please help.",
@@ -20,6 +20,8 @@ const SAMPLE_INPUTS = [
 ]
 
 export default function Dashboard() {
+  const { user } = useAuth()
+  const BUSINESS_ID = user?.business_id || 'c73b1e56-f846-4938-b318-62c769a193b5'
   const { items, submit, approve } = useStream(BUSINESS_ID)
   const [text, setText] = useState('')
   const [itemType, setItemType] = useState('email')
