@@ -6,7 +6,7 @@ import {
   LineChart, Line,
 } from 'recharts'
 
-const API = 'http://172.25.20.210:8002'
+const API = ''
 
 const CATEGORY_COLORS = {
   billing:     '#38bdf8',
@@ -51,7 +51,6 @@ export default function Analytics({ businessId }) {
   const [loading, setLoading] = useState(true)
   const [error, setError]     = useState(null)
 
-  console.log('[Analytics] businessId:', businessId)
   useEffect(() => {
     const load = async () => {
       try {

@@ -216,7 +216,7 @@ def poll_and_process(business_id: str, auto_reply: bool = True):
     results = []
     SKIP_SENDERS = ['noreply', 'no-reply', 'mailer-daemon', 'notifications@', 
                     'security@', 'accounts@', 'support@google', 'info@instagram',
-                    'postmaster', 'donotreply', 'do-not-reply']
+                    'postmaster', 'donotreply', 'do-not-reply', 'alert@', 'bounce@', 'automated@', 'robot@', 'system@', 'team@', 'newsletter', 'unsubscribe']
     
     for em in emails:
         if not em["body"]:

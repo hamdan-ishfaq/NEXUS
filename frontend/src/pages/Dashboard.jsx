@@ -3,8 +3,10 @@ import { motion, AnimatePresence } from 'framer-motion'
 import PipelineCard from '../components/PipelineCard'
 import KBPanel from '../components/KBPanel'
 import DocumentIntelligence from '../components/DocumentIntelligence'
+import SharePanel from '../components/SharePanel'
+import GmailPanel from '../components/GmailPanel'
+import Analytics from '../components/Analytics'
 import { useStream } from '../lib/useStream'
-import AnalyticsTab from '../components/AnalyticsTab'
 
 const BUSINESS_ID = 'c73b1e56-f846-4938-b318-62c769a193b5'
 
@@ -24,6 +26,7 @@ export default function Dashboard() {
   const [submitting, setSubmitting] = useState(false)
   const [filter, setFilter] = useState('all')
   const [tab, setTab] = useState('inbox')
+  const [showAnalytics, setShowAnalytics] = useState(false)
 
   const handleSubmit = async () => {
     if (!text.trim() || submitting) return
@@ -55,6 +58,7 @@ export default function Dashboard() {
 
   return (
     <div className="min-h-screen">
+      {/* Header */}
       <header className="border-b border-b1 bg-bg/80 backdrop-blur-md sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-4">
@@ -82,11 +86,40 @@ export default function Dashboard() {
                 <p className="font-mono text-[8px] tracking-widest text-muted">{stat.label}</p>
               </div>
             ))}
+            {/* Analytics toggle */}
+            <button
+              onClick={() => setShowAnalytics(v => !v)}
+              className={`px-3 py-1.5 rounded font-mono text-[9px] tracking-widest border transition-all duration-200 ${
+                showAnalytics
+                  ? 'border-purple/40 bg-purple/8 text-purple'
+                  : 'border-b1 text-muted hover:text-muted2'
+              }`}
+            >
+              ANALYTICS
+            </button>
           </div>
         </div>
       </header>
 
       <div className="max-w-7xl mx-auto px-6 py-8">
+
+        {/* Analytics section — full width, collapsible */}
+        <AnimatePresence>
+          {showAnalytics && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+              className="overflow-hidden mb-8"
+            >
+              <div className="pb-2">
+                <Analytics businessId={BUSINESS_ID} />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         <div className="grid grid-cols-12 gap-6">
 
           {/* Left panel */}
@@ -94,17 +127,18 @@ export default function Dashboard() {
             <div className="sticky top-24 space-y-4">
 
               {/* Tab switcher */}
-              <div className="flex gap-1">
+              <div className="grid grid-cols-3 gap-1">
                 {[
-                  { key: 'inbox', label: 'INBOX'     },
-                  { key: 'docs',  label: 'DOCUMENTS'  },
-                  { key: 'kb',    label: 'KNOWLEDGE'  },
-                  { key: 'stats', label: 'ANALYTICS'  },
+                  { key: 'inbox',  label: 'INBOX'    },
+                  { key: 'docs',   label: 'DOCUMENTS' },
+                  { key: 'kb',     label: 'KNOWLEDGE' },
+                  { key: 'share',  label: 'SHARE'    },
+                  { key: 'gmail',  label: 'GMAIL'    },
                 ].map(t => (
                   <button
                     key={t.key}
                     onClick={() => setTab(t.key)}
-                    className={`flex-1 py-2 rounded font-mono text-[9px] tracking-widest border transition-all duration-200 ${
+                    className={`py-2 rounded font-mono text-[9px] tracking-widest border transition-all duration-200 ${
                       tab === t.key
                         ? 'border-cyan/40 bg-cyan/8 text-cyan'
                         : 'border-b1 text-muted hover:text-muted2'
@@ -196,33 +230,29 @@ export default function Dashboard() {
 
               {/* DOCUMENTS TAB */}
               {tab === 'docs' && (
-                <motion.div
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ duration: 0.4 }}
-                >
+                <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4 }}>
                   <DocumentIntelligence businessId={BUSINESS_ID} />
                 </motion.div>
               )}
 
               {/* KNOWLEDGE BASE TAB */}
-              {tab === 'stats' && (
-                <motion.div
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ duration: 0.4 }}
-                >
-                  <AnalyticsTab businessId={BUSINESS_ID} />
+              {tab === 'kb' && (
+                <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4 }}>
+                  <KBPanel businessId={BUSINESS_ID} />
                 </motion.div>
               )}
 
-              {tab === 'kb' && (
-                <motion.div
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ duration: 0.4 }}
-                >
-                  <KBPanel businessId={BUSINESS_ID} />
+              {/* SHARE TAB */}
+              {tab === 'share' && (
+                <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4 }}>
+                  <SharePanel businessId={BUSINESS_ID} />
+                </motion.div>
+              )}
+
+              {/* GMAIL TAB */}
+              {tab === 'gmail' && (
+                <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4 }}>
+                  <GmailPanel businessId={BUSINESS_ID} />
                 </motion.div>
               )}
 

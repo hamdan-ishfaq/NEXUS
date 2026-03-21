@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 
-const API = 'http://172.25.20.210:8002'
+const API = ''
 
 function authHeaders() {
   return {

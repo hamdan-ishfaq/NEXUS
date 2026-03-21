@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 
-const API = 'http://172.25.20.210:8002'
+const API = ''
 
 const STATUS_CONFIG = {
   AUTO_HANDLED:  { label: 'AUTO',    color: 'text-green  border-green/30  bg-green/5'  },

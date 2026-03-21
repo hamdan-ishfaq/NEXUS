@@ -5,7 +5,7 @@ import {
   PieChart, Pie, Cell, LineChart, Line, CartesianGrid,
 } from 'recharts'
 
-const API = 'http://172.25.20.210:8002'
+const API = ''
 
 const CAT_COLORS = {
   billing:     '#f59e0b',

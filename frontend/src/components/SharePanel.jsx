@@ -1,11 +1,8 @@
 import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useAuth } from '../lib/AuthContext'
-
-const API = 'http://172.25.20.210:8002'
+const API = ''
 
 export default function SharePanel({ businessId }) {
-  const { user } = useAuth()
   const [tokens, setTokens]   = useState([])
   const [loading, setLoading] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -16,9 +13,7 @@ export default function SharePanel({ businessId }) {
 
   const loadTokens = async () => {
     try {
-      const r = await fetch(`${API}/api/share/${businessId}/list`, {
-        headers: { Authorization: `Bearer ${token}` }
-      })
+      const r = await fetch(`${API}/api/share/${businessId}/list`)
       if (r.ok) setTokens(await r.json())
     } catch {}
   }
@@ -30,10 +25,7 @@ export default function SharePanel({ businessId }) {
     try {
       const r = await fetch(`${API}/api/share/${businessId}`, {
         method:  'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization:  `Bearer ${token}`,
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ label, expires_in_days: 30 }),
       })
       if (r.ok) {
@@ -45,10 +37,7 @@ export default function SharePanel({ businessId }) {
   }
 
   const revokeToken = async (t) => {
-    await fetch(`${API}/api/share/revoke/${t}`, {
-      method:  'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    await fetch(`${API}/api/share/revoke/${t}`, { method: 'DELETE' })
     await loadTokens()
   }
 

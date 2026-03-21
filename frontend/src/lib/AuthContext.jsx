@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useEffect } from 'react'
 
 const AuthContext = createContext(null)
 
-const API = 'http://172.25.20.210:8002'
+const API = ''
 
 export function AuthProvider({ children }) {
   const [user, setUser]   = useState(null)

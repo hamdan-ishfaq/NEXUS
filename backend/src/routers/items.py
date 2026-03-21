@@ -142,7 +142,7 @@ async def review_item(item_id: str, body: ApproveRequest):
         row = await session.get(Item, uuid.UUID(item_id))
         if not row:
             raise HTTPException(status_code=404, detail="Item not found")
-        if row.status not in ("pending_review",):
+        if row.status not in ("pending_human",):
             raise HTTPException(status_code=400, detail=f"Item status is '{row.status}', cannot review")
 
         if body.action == "approve":

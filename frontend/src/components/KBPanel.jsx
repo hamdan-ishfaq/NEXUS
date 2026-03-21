@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 
-const API = 'http://172.25.20.210:8002'
+const API = ''
 
 const DOC_TYPES = ['faq', 'policy', 'pricing', 'ticket']
 
