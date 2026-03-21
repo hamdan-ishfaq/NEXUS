@@ -4,6 +4,7 @@ import PipelineCard from '../components/PipelineCard'
 import KBPanel from '../components/KBPanel'
 import Analytics from '../components/Analytics'
 import SharePanel from '../components/SharePanel'
+import GmailPanel from '../components/GmailPanel'
 import DocumentIntelligence from '../components/DocumentIntelligence'
 import { useStream } from '../lib/useStream'
 import { useAuth } from '../lib/AuthContext'
@@ -107,6 +108,7 @@ export default function Dashboard() {
                   { key: 'kb',    label: 'KNOWLEDGE'  },
                   { key: 'analytics', label: 'ANALYTICS' },
                   { key: 'share', label: 'SHARE' },
+                  { key: 'gmail', label: 'GMAIL' },
                 ].map(t => (
                   <button
                     key={t.key}
@@ -213,6 +215,11 @@ export default function Dashboard() {
               )}
 
               {/* KNOWLEDGE BASE TAB */}
+              {tab === 'gmail' && (
+                <motion.div initial={{ opacity:0, x:-20 }} animate={{ opacity:1, x:0 }} transition={{ duration:0.4 }}>
+                  <GmailPanel businessId={BUSINESS_ID} />
+                </motion.div>
+              )}
               {tab === 'share' && (
                 <motion.div initial={{ opacity:0, x:-20 }} animate={{ opacity:1, x:0 }} transition={{ duration:0.4 }}>
                   <SharePanel businessId={BUSINESS_ID} />
