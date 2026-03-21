@@ -2,14 +2,10 @@ import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import PipelineCard from '../components/PipelineCard'
 import KBPanel from '../components/KBPanel'
-import Analytics from '../components/Analytics'
-import SharePanel from '../components/SharePanel'
-import GmailPanel from '../components/GmailPanel'
 import DocumentIntelligence from '../components/DocumentIntelligence'
 import { useStream } from '../lib/useStream'
-import { useAuth } from '../lib/AuthContext'
 
-
+const BUSINESS_ID = '1719d1cd-24b7-46da-92e8-d732995fc64c'
 
 const SAMPLE_INPUTS = [
   "Hi, I was charged twice for my subscription this month. Order #4521. Please help.",
@@ -21,8 +17,6 @@ const SAMPLE_INPUTS = [
 ]
 
 export default function Dashboard() {
-  const { user, logout } = useAuth()
-  const BUSINESS_ID = user?.business_id || ''
   const { items, submit, approve } = useStream()
   const [text, setText] = useState('')
   const [itemType, setItemType] = useState('email')
@@ -74,10 +68,8 @@ export default function Dashboard() {
             </div>
             <div className="h-8 w-px bg-b2" />
             <p className="font-mono text-[10px] text-muted tracking-wider">Autonomous Inbound Processing</p>
-            <span className="font-mono text-[9px] text-muted/50">/ {user?.business_name}</span>
           </div>
           <div className="flex items-center gap-6">
-            <button onClick={logout} className="font-mono text-[9px] tracking-widest text-muted hover:text-red transition-colors">SIGN OUT</button>
             {[
               { label: 'TOTAL',      value: counts.all,        color: 'text-text'  },
               { label: 'PROCESSING', value: counts.processing, color: 'text-cyan'  },
@@ -106,9 +98,6 @@ export default function Dashboard() {
                   { key: 'inbox', label: 'INBOX'     },
                   { key: 'docs',  label: 'DOCUMENTS'  },
                   { key: 'kb',    label: 'KNOWLEDGE'  },
-                  { key: 'analytics', label: 'ANALYTICS' },
-                  { key: 'share', label: 'SHARE' },
-                  { key: 'gmail', label: 'GMAIL' },
                 ].map(t => (
                   <button
                     key={t.key}
@@ -215,21 +204,6 @@ export default function Dashboard() {
               )}
 
               {/* KNOWLEDGE BASE TAB */}
-              {tab === 'gmail' && (
-                <motion.div initial={{ opacity:0, x:-20 }} animate={{ opacity:1, x:0 }} transition={{ duration:0.4 }}>
-                  <GmailPanel businessId={BUSINESS_ID} />
-                </motion.div>
-              )}
-              {tab === 'share' && (
-                <motion.div initial={{ opacity:0, x:-20 }} animate={{ opacity:1, x:0 }} transition={{ duration:0.4 }}>
-                  <SharePanel businessId={BUSINESS_ID} />
-                </motion.div>
-              )}
-              {tab === 'analytics' && (
-                <motion.div initial={{ opacity:0, x:-20 }} animate={{ opacity:1, x:0 }} transition={{ duration:0.4 }}>
-                  <Analytics businessId={BUSINESS_ID} />
-                </motion.div>
-              )}
               {tab === 'kb' && (
                 <motion.div
                   initial={{ opacity: 0, x: -20 }}
