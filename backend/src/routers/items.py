@@ -147,6 +147,23 @@ async def review_item(item_id: str, body: ApproveRequest):
 
         if body.action == "approve":
             row.status = "approved"
+            # Auto-learn: save approved draft to KB
+            try:
+                import os
+                from src.services.kb_service import build_index
+                kb_base = os.getenv("KB_BASE_PATH", "/home/mhamd/nexus/data/kb")
+                kb_dir = os.path.join(kb_base, str(row.business_id))
+                os.makedirs(kb_dir, exist_ok=True)
+                learn_path = os.path.join(kb_dir, f"approved_{row.id}.txt")
+                with open(learn_path, "w") as f:
+                    f.write(f"Q: {row.original_text[:500]}\nA: {row.draft_response}\n")
+                import asyncio, logging
+                loop = asyncio.get_event_loop()
+                loop.run_in_executor(None, build_index, str(row.business_id), kb_dir)
+                logging.getLogger(__name__).info(f"[AUTOLEARN] Saved approved item {row.id} to KB")
+            except Exception as learn_err:
+                import logging
+                logging.getLogger(__name__).error(f"[AUTOLEARN] Failed: {learn_err}")
         elif body.action == "reject":
             row.status = "rejected"
         elif body.action == "edit":

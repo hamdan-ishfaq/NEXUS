@@ -26,7 +26,35 @@ from src.routers.gmail import router as gmail_router
 async def lifespan(app: FastAPI):
     db_url = os.getenv("DATABASE_URL", "postgresql+asyncpg://nexus:nexus_password@localhost:5433/nexus_db")
     await init_db(db_url)
+
+    # Gmail auto-scheduler — polls every 5 minutes, whitelist-only
+    import asyncio
+    from src.services.gmail_service import poll_and_process
+
+    GMAIL_BUSINESS_ID = os.getenv("WEBHOOK_DEFAULT_BUSINESS_ID", "c73b1e56-f846-4938-b318-62c769a193b5")
+    POLL_INTERVAL = 300  # 5 minutes — change to 60 for production
+
+    async def gmail_scheduler():
+        while True:
+            try:
+                gmail_user = os.getenv("GMAIL_USER", "")
+                if gmail_user:
+                    import logging
+                    logging.getLogger(__name__).info("[SCHEDULER] Polling Gmail...")
+                    loop = asyncio.get_event_loop()
+                    await loop.run_in_executor(
+                        None, poll_and_process, GMAIL_BUSINESS_ID, True
+                    )
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).error(f"[SCHEDULER] Error: {e}")
+            await asyncio.sleep(POLL_INTERVAL)
+
+    scheduler_task = asyncio.create_task(gmail_scheduler())
+
     yield
+
+    scheduler_task.cancel()
     await close_db()
 
 

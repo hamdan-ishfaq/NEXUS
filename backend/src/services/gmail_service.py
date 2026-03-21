@@ -159,6 +159,9 @@ def send_reply(
     try:
         msg = MIMEMultipart("alternative")
         msg["Subject"] = f"Re: {subject}" if not subject.startswith("Re:") else subject
+        # CSAT footer
+        if "---\nHow did we do?" not in body:
+            body = body + "\n\n---\nHow did we do? Reply with a number:\n1=Poor  2=Fair  3=Good  4=Great  5=Excellent"
         msg["From"]    = GMAIL_USER
         msg["To"]      = to_email
         if in_reply_to:
@@ -227,6 +230,13 @@ def poll_and_process(business_id: str, auto_reply: bool = True):
             logger.info(f"[GMAIL] Skipping automated email from {em['from']}")
             continue
 
+        # WHITELIST — dev phase only, remove before production
+        ALLOWED_SENDERS = ['mhamdanishfaq@gmail.com']
+        if not any(a in sender_lower for a in ALLOWED_SENDERS):
+            mark_as_processed(em["imap_id"])
+            logger.info(f"[GMAIL] Skipping non-whitelisted sender: {em['from']}")
+            continue
+
         item_id = str(uuid.uuid4())
         full_text = f"Subject: {em['subject']}\nFrom: {em['from']}\n\n{em['body']}"
 
@@ -245,29 +255,39 @@ def poll_and_process(business_id: str, auto_reply: bool = True):
             draft         = result.get("draft_response", "")
 
             # Auto-reply if quality is high enough
-            # Save to DB
+            # Save to DB using psycopg2 (avoids asyncio event loop conflict)
             try:
-                import asyncio
-                from src.db import AsyncSessionLocal, Item, ItemType, ItemStatus
-                import uuid as _uuid
-                async def _save():
-                    async with AsyncSessionLocal() as session:
-                        item = Item(
-                            id=_uuid.UUID(item_id),
-                            business_id=_uuid.UUID(business_id),
-                            item_type=ItemType.EMAIL,
-                            status=ItemStatus.AUTO_HANDLED if route == "auto" else ItemStatus.PENDING_HUMAN,
-                            original_text=full_text[:2000],
-                            category=result.get("category"),
-                            urgency=result.get("urgency"),
-                            draft_response=result.get("draft_response"),
-                            quality_score=result.get("quality_score"),
-                            research_summary=result.get("research_summary"),
-                            route_reason=f"gmail:{em['from'][:50]}",
-                        )
-                        session.add(item)
-                        await session.commit()
-                asyncio.run(_save())
+                import psycopg2 as _psycopg2, uuid as _uuid2
+                _db_url = os.getenv("DATABASE_URL", "").replace("postgresql+asyncpg://", "postgresql://")
+                _conn = _psycopg2.connect(_db_url)
+                _cur = _conn.cursor()
+                _cat = (result.get("category") or "UNKNOWN").upper()
+                _valid = ("BILLING","SUPPORT","SALES","COMPLAINT","DOCUMENT","UNKNOWN")
+                if _cat not in _valid:
+                    _cat = "UNKNOWN"
+                _status = "AUTO_HANDLED" if route == "auto" else "PENDING_HUMAN"
+                _sender_addr = em["from"]
+                _cur.execute("""
+                    INSERT INTO items (id, business_id, item_type, status, original_text,
+                        category, urgency, draft_response, quality_score, research_summary,
+                        route_reason, retry_count, sender_email, created_at)
+                    VALUES (%s, %s, %s, %s::itemstatus, %s, %s::itemcategory, %s, %s, %s, %s, %s, 0, %s, %s)
+                    ON CONFLICT (id) DO NOTHING
+                """, (
+                    item_id, business_id, "EMAIL", _status,
+                    full_text[:2000], _cat,
+                    result.get("urgency", 3),
+                    result.get("draft_response", ""),
+                    result.get("quality_score", 0.0),
+                    result.get("research_summary", ""),
+                    f"gmail:{em['from'][:50]}",
+                    _sender_addr,
+                    datetime.utcnow()
+                ))
+                _conn.commit()
+                _cur.close()
+                _conn.close()
+                logger.info(f"[GMAIL] Saved item {item_id} to DB")
             except Exception as db_err:
                 logger.error(f"[GMAIL] DB save failed: {db_err}")
 

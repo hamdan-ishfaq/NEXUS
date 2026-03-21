@@ -12,6 +12,39 @@ Pipeline:
 """
 from __future__ import annotations
 import logging
+import psycopg2, os
+
+def get_sender_history(sender_email: str, business_id: str, limit: int = 5) -> str:
+    """Fetch previous items from same sender for conversation memory."""
+    if not sender_email:
+        return ""
+    try:
+        db_url = os.getenv("DATABASE_URL", "").replace("postgresql+asyncpg://", "postgresql://")
+        conn = psycopg2.connect(db_url)
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT original_text, draft_response, category, quality_score, created_at
+            FROM items
+            WHERE sender_email ILIKE %s AND business_id = %s
+            ORDER BY created_at DESC
+            LIMIT %s
+        """, (f"%{sender_email.split('<')[-1].strip('>').strip()}%", business_id, limit))
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+        if not rows:
+            return ""
+        history = "=== CUSTOMER HISTORY (previous interactions) ===\n"
+        for i, (orig, draft, cat, score, ts) in enumerate(rows, 1):
+            history += f"[{i}] {str(ts)[:10]} | {cat} | quality={score:.0%}\n"
+            history += f"  Customer: {str(orig)[:150]}...\n"
+            history += f"  NEXUS replied: {str(draft)[:200]}...\n\n"
+        history += "=== END CUSTOMER HISTORY ===\n"
+        return history
+    except Exception as e:
+        return ""
+
+
 import os
 import time
 from pathlib import Path

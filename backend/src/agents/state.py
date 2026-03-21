@@ -12,6 +12,8 @@ class AgentState(TypedDict):
     item_id:       str
     business_id:   str
     original_text: str
+    sender_email: str
+    sender_history: str
     item_type:     str          # email | document | ticket | form
 
     # ── Triage output ─────────────────────────────────────────────────────
