@@ -112,10 +112,10 @@ def draft_agent(state: AgentState) -> AgentState:
                 f"Category: {state.get('category', 'unknown')}\n"
                 f"Urgency: {state.get('urgency', 3)}\n"
                 f"{order_hint}\n\n"
+                f"{state.get('sender_history', '')}\n"
                 f"Customer message:\n{state['original_text'][:1500]}\n\n"
                 f"Research summary: {state.get('research_summary', 'None')}\n\n"
                 f"KB passages already retrieved:\n{_format_kb_context(state.get('kb_passages') or [])}\n\n"
-                f"{state.get('sender_history', '')}\n"
                 f"Draft a response. Use search_kb and lookup_order as needed.{critique_section}"
             )
 
