@@ -37,13 +37,35 @@ def router_node(state: AgentState) -> AgentState:
     if retries >= max_retries and score < 0.75:
         state["route"]        = "human"
         state["route_reason"] = f"Quality score {score:.2f} after {retries} retries — escalating to human review"
-        return state
+    try:
+        from src.services.slack_service import notify_human_review
+        notify_human_review(
+            item_id=state.get("item_id", "unknown"),
+            category=state.get("category", "unknown"),
+            quality_score=state.get("quality_score", 0),
+            original_text=state.get("original_text", ""),
+            route_reason=state.get("route_reason", ""),
+        )
+    except Exception:
+        pass
+    return state
 
     # Document mode always goes to human (needs human sign-off)
     if state.get("research_mode") == "document":
         state["route"]        = "human"
         state["route_reason"] = "Document extraction — human review required for accuracy"
-        return state
+    try:
+        from src.services.slack_service import notify_human_review
+        notify_human_review(
+            item_id=state.get("item_id", "unknown"),
+            category=state.get("category", "unknown"),
+            quality_score=state.get("quality_score", 0),
+            original_text=state.get("original_text", ""),
+            route_reason=state.get("route_reason", ""),
+        )
+    except Exception:
+        pass
+    return state
 
     # High confidence + known category → auto-handle
     auto_categories = {"support", "billing", "sales"}
@@ -55,6 +77,18 @@ def router_node(state: AgentState) -> AgentState:
     # Everything else → human
     state["route"]        = "human"
     state["route_reason"] = f"Category '{category}' or score {score:.2f} below threshold — queued for human review"
+    # Slack notification for human review
+    try:
+        from src.services.slack_service import notify_human_review
+        notify_human_review(
+            item_id=state.get("item_id", "unknown"),
+            category=state.get("category", "unknown"),
+            quality_score=state.get("quality_score", 0),
+            original_text=state.get("original_text", ""),
+            route_reason=state.get("route_reason", ""),
+        )
+    except Exception as _se:
+        pass
     return state
 
 

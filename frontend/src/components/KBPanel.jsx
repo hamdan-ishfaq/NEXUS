@@ -11,7 +11,30 @@ export default function KBPanel({ businessId }) {
   const [content, setContent] = useState('')
   const [docType, setDocType] = useState('faq')
   const [loading, setLoading] = useState(false)
+  const [urlInput, setUrlInput] = useState('')
+  const [crawling, setCrawling] = useState(false)
   const [status, setStatus] = useState(null)  // null | 'ok' | 'error'
+
+  const crawlUrl = async () => {
+    if (!urlInput.trim() || crawling) return
+    setCrawling(true)
+    setStatus(null)
+    try {
+      const res = await fetch(`${API}/api/businesses/${businessId}/kb/crawl`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: urlInput.trim(), doc_type: docType }),
+      })
+      if (res.ok) {
+        const doc = await res.json()
+        setDocs(prev => [{ id: doc.id, title: doc.title, doc_type: docType }, ...prev])
+        setUrlInput('')
+        setStatus('ok')
+        setTimeout(() => setStatus(null), 3000)
+      } else { setStatus('error') }
+    } catch { setStatus('error') }
+    finally { setCrawling(false) }
+  }
 
   const submit = async () => {
     if (!title.trim() || !content.trim() || loading) return
@@ -81,6 +104,23 @@ export default function KBPanel({ businessId }) {
           placeholder="Paste document content — FAQ, policy, pricing, past ticket resolution..."
           className="w-full h-28 bg-s2 border border-b1 rounded-lg p-3 text-xs text-text placeholder-muted resize-none focus:outline-none focus:border-teal/40 transition-colors font-sans leading-relaxed"
         />
+
+        {/* URL Crawl */}
+        <div className="flex gap-2">
+          <input
+            value={urlInput}
+            onChange={e => setUrlInput(e.target.value)}
+            placeholder="https://... crawl a URL into KB"
+            className="flex-1 bg-s2 border border-b1 rounded-lg px-3 py-2 text-xs text-text placeholder-muted focus:outline-none focus:border-cyan/40 transition-colors font-mono"
+          />
+          <button
+            onClick={crawlUrl}
+            disabled={!urlInput.trim() || crawling}
+            className="px-3 py-2 rounded-lg border border-cyan/30 bg-cyan/5 text-cyan font-mono text-[8px] tracking-widest hover:bg-cyan/10 disabled:opacity-30 transition-all"
+          >
+            {crawling ? '...' : 'CRAWL'}
+          </button>
+        </div>
 
         {/* Submit */}
         <button

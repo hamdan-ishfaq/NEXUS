@@ -145,6 +145,65 @@ async def add_kb_doc(business_id: str, body: AddKBDocRequest):
         )
 
 
+
+class CrawlURLRequest(BaseModel):
+    url: str
+    doc_type: str = "policy"
+
+@router.post("/{business_id}/kb/crawl", status_code=201)
+async def crawl_url_to_kb(business_id: str, body: CrawlURLRequest):
+    """Crawl a URL and add its content to the KB."""
+    import httpx as _httpx
+    from bs4 import BeautifulSoup as _BS
+    from pathlib import Path
+
+    async with AsyncSessionLocal() as session:
+        biz = await session.get(Business, uuid.UUID(business_id))
+        if not biz:
+            raise HTTPException(status_code=404, detail="Business not found")
+
+    # Crawl the URL
+    try:
+        async with _httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
+            resp = await client.get(body.url, headers={"User-Agent": "NEXUS-Bot/1.0"})
+            resp.raise_for_status()
+        soup = _BS(resp.text, "html.parser")
+        # Remove scripts, styles, nav
+        for tag in soup(["script", "style", "nav", "footer", "header"]):
+            tag.decompose()
+        title = soup.title.string.strip() if soup.title else body.url
+        text = soup.get_text(separator="\n", strip=True)[:8000]
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Failed to crawl URL: {e}")
+
+    # Save to KB
+    async with AsyncSessionLocal() as session:
+        import os
+        doc_id = uuid.uuid4()
+        kb_base = os.getenv("KB_BASE_PATH", "/app/data/kb")
+        raw_dir = Path(kb_base) / business_id / "raw"
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        filename = f"{doc_id}.txt"
+        (raw_dir / filename).write_text(title + "\n\n" + text)
+
+        doc = KBDoc(
+            id=doc_id,
+            business_id=uuid.UUID(business_id),
+            filename=filename,
+            source_type=body.doc_type,
+            chunk_count=0,
+        )
+        session.add(doc)
+        await session.commit()
+
+    # Rebuild index
+    import asyncio
+    from src.services.kb_service import build_index
+    kb_dir = str(Path(os.getenv("KB_BASE_PATH", "/app/data/kb")) / business_id)
+    asyncio.create_task(asyncio.to_thread(build_index, business_id, kb_dir))
+
+    return {"id": str(doc_id), "title": title, "url": body.url, "chars": len(text)}
+
 @router.get("/{business_id}/kb", response_model=list[KBDocResponse])
 async def list_kb_docs(business_id: str):
     async with AsyncSessionLocal() as session:
