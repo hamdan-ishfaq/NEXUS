@@ -28,8 +28,8 @@ RUN uv pip install --system -e ".[ml,dev]"
 
 # ── Layer 4: App source (re-copied on every code change) ─────────────────
 COPY src/ ./src/
-COPY alembic/ ./alembic/ 2>/dev/null || true
-COPY alembic.ini . 2>/dev/null || true
+COPY alembic/ ./alembic/
+COPY alembic.ini .
 
 EXPOSE 8000
 

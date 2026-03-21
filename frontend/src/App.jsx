@@ -1,5 +1,6 @@
 import { useAuth, AuthProvider } from './lib/AuthContext'
 import Dashboard from './pages/Dashboard'
+import SharePage from './pages/SharePage'
 import AuthPage from './pages/AuthPage'
 import ParticleField from './components/ParticleField'
 
@@ -22,6 +23,12 @@ function AppInner() {
     )
   }
 
+  // Check if this is a share link
+  const path = window.location.pathname
+  const shareMatch = path.match(/^\/share\/(.+)$/)
+  if (shareMatch) {
+    return <SharePage token={shareMatch[1]} />
+  }
   return user ? <Dashboard /> : <AuthPage />
 }
 

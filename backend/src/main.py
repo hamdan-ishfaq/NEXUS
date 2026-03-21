@@ -18,6 +18,7 @@ from src.routers.documents import router as documents_router
 from src.routers.auth import router as auth_router
 from src.routers.webhook import router as webhook_router
 from src.routers.analytics import router as analytics_router
+from src.routers.share import router as share_router
 
 
 @asynccontextmanager
@@ -50,6 +51,7 @@ app.include_router(documents_router)
 app.include_router(auth_router)
 app.include_router(webhook_router)
 app.include_router(analytics_router)
+app.include_router(share_router)
 
 
 @app.get("/health")
