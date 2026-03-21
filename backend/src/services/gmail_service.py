@@ -96,8 +96,8 @@ def fetch_unread_emails(max_count: int = 10) -> list[dict]:
         _ensure_label(mail)
         mail.select("INBOX")
 
-        # Search for unread emails not yet labeled
-        _, message_ids = mail.search(None, "UNSEEN")
+        # Search for unread emails from whitelisted sender only
+        _, message_ids = mail.search(None, 'UNSEEN FROM "mhamdanishfaq@gmail.com"')
         ids = message_ids[0].split()
 
         if not ids:
@@ -233,7 +233,6 @@ def poll_and_process(business_id: str, auto_reply: bool = True):
         # WHITELIST — dev phase only, remove before production
         ALLOWED_SENDERS = ['mhamdanishfaq@gmail.com']
         if not any(a in sender_lower for a in ALLOWED_SENDERS):
-            mark_as_processed(em["imap_id"])
             logger.info(f"[GMAIL] Skipping non-whitelisted sender: {em['from']}")
             continue
 
