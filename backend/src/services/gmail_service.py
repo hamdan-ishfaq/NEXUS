@@ -105,7 +105,7 @@ def fetch_unread_emails(max_count: int = 10) -> list[dict]:
             return []
 
         emails = []
-        for msg_id in ids[-max_count:]:  # Process most recent first
+        for msg_id in ids[::-1][:max_count]:  # Most recent first (reverse order)
             _, msg_data = mail.fetch(msg_id, "(RFC822)")
             raw = msg_data[0][1]
             parsed = _parse_email(raw)
@@ -214,8 +214,17 @@ def poll_and_process(business_id: str, auto_reply: bool = True):
         return {"processed": 0}
 
     results = []
+    SKIP_SENDERS = ['noreply', 'no-reply', 'mailer-daemon', 'notifications@', 
+                    'security@', 'accounts@', 'support@google', 'info@instagram',
+                    'postmaster', 'donotreply', 'do-not-reply']
+    
     for em in emails:
         if not em["body"]:
+            continue
+        sender_lower = em["from"].lower()
+        if any(s in sender_lower for s in SKIP_SENDERS):
+            mark_as_processed(em["imap_id"])
+            logger.info(f"[GMAIL] Skipping automated email from {em['from']}")
             continue
 
         item_id = str(uuid.uuid4())
@@ -236,6 +245,32 @@ def poll_and_process(business_id: str, auto_reply: bool = True):
             draft         = result.get("draft_response", "")
 
             # Auto-reply if quality is high enough
+            # Save to DB
+            try:
+                import asyncio
+                from src.db import AsyncSessionLocal, Item, ItemType, ItemStatus
+                import uuid as _uuid
+                async def _save():
+                    async with AsyncSessionLocal() as session:
+                        item = Item(
+                            id=_uuid.UUID(item_id),
+                            business_id=_uuid.UUID(business_id),
+                            item_type=ItemType.EMAIL,
+                            status=ItemStatus.AUTO_HANDLED if route == "auto" else ItemStatus.PENDING_HUMAN,
+                            original_text=full_text[:2000],
+                            category=result.get("category"),
+                            urgency=result.get("urgency"),
+                            draft_response=result.get("draft_response"),
+                            quality_score=result.get("quality_score"),
+                            research_summary=result.get("research_summary"),
+                            route_reason=f"gmail:{em['from'][:50]}",
+                        )
+                        session.add(item)
+                        await session.commit()
+                asyncio.run(_save())
+            except Exception as db_err:
+                logger.error(f"[GMAIL] DB save failed: {db_err}")
+
             replied = False
             if auto_reply and route == "auto" and quality_score >= 0.85 and draft:
                 sender_email = re.search(r'<(.+?)>', em["from"])

@@ -1,30 +1,25 @@
 import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useAuth } from '../lib/AuthContext'
 
 const API = 'http://172.25.20.210:8002'
 
-export default function GmailPanel({ businessId }) {
-  const { user } = useAuth()
-  const [status, setStatus]     = useState(null)
-  const [loading, setLoading]   = useState(true)
-  const [polling, setPolling]   = useState(false)
-  const [testEmail, setTestEmail] = useState('')
-  const [message, setMessage]   = useState(null)
-
-  const token = localStorage.getItem('nexus_token')
-
-  // Re-read token on each request (handles expiry)
-  const getToken = () => localStorage.getItem('nexus_token')
-
-  const getHeaders = () => ({
+function authHeaders() {
+  return {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${localStorage.getItem('nexus_token')}`,
-  })
+  }
+}
+
+export default function GmailPanel({ businessId }) {
+  const [status, setStatus]       = useState(null)
+  const [loading, setLoading]     = useState(true)
+  const [polling, setPolling]     = useState(false)
+  const [testEmail, setTestEmail] = useState('')
+  const [message, setMessage]     = useState(null)
 
   const loadStatus = async () => {
     try {
-      const r = await fetch(`${API}/api/gmail/status`, { headers: getHeaders() })
+      const r = await fetch(`${API}/api/gmail/status`, { headers: authHeaders() })
       if (r.ok) setStatus(await r.json())
     } catch {}
     setLoading(false)
@@ -39,13 +34,13 @@ export default function GmailPanel({ businessId }) {
   const connect = async () => {
     setLoading(true)
     try {
-      const r = await fetch(`${API}/api/gmail/connect`, { method: 'POST', headers })
+      const r = await fetch(`${API}/api/gmail/connect`, {
+        method: 'POST',
+        headers: authHeaders(),
+      })
       const data = await r.json()
-      if (r.ok) {
-        setMessage({ type: 'success', text: `Connected to ${data.gmail_user}` })
-      } else {
-        setMessage({ type: 'error', text: data.detail })
-      }
+      if (r.ok) setMessage({ type: 'success', text: `Connected to ${data.gmail_user}` })
+      else setMessage({ type: 'error', text: data.detail })
     } catch (e) {
       setMessage({ type: 'error', text: e.message })
     }
@@ -58,9 +53,9 @@ export default function GmailPanel({ businessId }) {
     setMessage(null)
     try {
       const r = await fetch(`${API}/api/gmail/poll`, {
-        method:  'POST',
-        headers,
-        body:    JSON.stringify({ business_id: businessId, auto_reply: status?.auto_reply ?? true }),
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ business_id: businessId, auto_reply: status?.auto_reply ?? true }),
       })
       const data = await r.json()
       setMessage({ type: 'success', text: data.message || 'Polling started' })
@@ -73,9 +68,9 @@ export default function GmailPanel({ businessId }) {
   const toggleAutoReply = async () => {
     const newVal = !status?.auto_reply
     await fetch(`${API}/api/gmail/settings`, {
-      method:  'PUT',
-      headers,
-      body:    JSON.stringify({ auto_reply: newVal }),
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({ auto_reply: newVal }),
     })
     await loadStatus()
   }
@@ -84,9 +79,9 @@ export default function GmailPanel({ businessId }) {
     if (!testEmail) return
     try {
       const r = await fetch(`${API}/api/gmail/test-send`, {
-        method:  'POST',
-        headers,
-        body:    JSON.stringify({ to_email: testEmail }),
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ to_email: testEmail }),
       })
       const data = await r.json()
       if (r.ok) setMessage({ type: 'success', text: `Test email sent to ${testEmail}` })
