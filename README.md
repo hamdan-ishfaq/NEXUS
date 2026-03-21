@@ -1,34 +1,251 @@
-# NEXUS — Autonomous Inbound Intelligence System
+# NEXUS — Autonomous Inbound Processing
 
-A LangGraph multi-agent pipeline that processes every inbound item a business receives — email, document, support ticket — through five specialist agents with real-time dashboard visibility. Auto-handles high-confidence items. Routes everything else to human review with full context already prepared.
+> A production-grade AI system that reads your inbox, understands context, drafts responses, and either sends them automatically or escalates to human review — all without manual input.
 
-## Stack
-LangGraph · LangChain · FastAPI · PostgreSQL · Redis · FAISS · React · Grok API · Docker Compose
+![Pipeline](https://img.shields.io/badge/LangGraph-6--Agent%20Pipeline-blue)
+![RAG](https://img.shields.io/badge/RAG-BM25%20%2B%20FAISS%20%2B%20Cohere-green)
+![Gmail](https://img.shields.io/badge/Gmail-IMAP%20%2B%20SMTP%20Auto--Reply-red)
+![Stack](https://img.shields.io/badge/Stack-FastAPI%20%2B%20React%20%2B%20PostgreSQL-purple)
 
-## Quick start
-```bash
-cp backend/.env.example backend/.env
-# Fill in GROK_API_KEY and SECRET_KEY in backend/.env
-docker compose up -d
+---
+
+## What It Does
+
+NEXUS connects to a Gmail inbox, polls for new emails, runs each one through a 6-agent LangGraph pipeline, and either:
+- **Auto-replies** with a grounded, KB-cited response (quality ≥ 85%)
+- **Escalates to human review** with a Slack notification + approve/reject queue
+
+Every response is grounded in your knowledge base, cites specific policies, and references the customer's previous interaction history.
+
+---
+
+## Live Demo Features
+
+| Feature | Status |
+|--------|--------|
+| 6-agent LangGraph pipeline | ✅ |
+| Hybrid BM25 + FAISS RAG + Cohere reranking | ✅ |
+| Gmail IMAP polling + SMTP auto-reply | ✅ |
+| Conversation memory (sender history) | ✅ |
+| Auto-learning from human approvals | ✅ |
+| CSAT rating in every auto-reply | ✅ |
+| Slack notifications for human review | ✅ |
+| KB auto-refresh from URL crawling | ✅ |
+| Shareable read-only client dashboard | ✅ |
+| Document Intelligence (PDF + risk flags) | ✅ |
+| LangSmith observability | ✅ |
+| JWT auth + multi-tenant isolation | ✅ |
+| Docker + GPU support | ✅ |
+
+---
+
+## Pipeline Architecture
+
+```
+Inbound Email / Ticket / Document
+          │
+          ▼
+    ┌─────────────┐
+    │   TRIAGE    │  classify category, urgency, sentiment
+    └──────┬──────┘
+           │
+    ┌──────▼──────┐
+    │   CONTEXT   │  BM25 + FAISS hybrid search → Cohere rerank
+    └──────┬──────┘  + sender history injection
+           │
+    ┌──────▼──────┐
+    │  RESEARCH   │  lookup_order, web_search, entity extraction
+    └──────┬──────┘
+           │
+    ┌──────▼──────┐
+    │    DRAFT    │  KB-grounded response with customer history
+    └──────┬──────┘
+           │
+    ┌──────▼──────┐
+    │   QUALITY   │  score 0-1, retry loop (max 2x with critique)
+    └──────┬──────┘
+           │
+    ┌──────▼──────┐
+    │   ROUTER    │  quality ≥ 0.75 + known category → AUTO
+    └──────┬──────┘  else → HUMAN + Slack notification
+           │
+    ┌──────┴──────┐
+    │             │
+  AUTO         HUMAN
+  REPLY        REVIEW
+  + CSAT      QUEUE
 ```
 
-Backend: `http://localhost:8002`
+---
 
-## Development
+## Tech Stack
 
-### Backend
+```
+Backend:      FastAPI + LangGraph 0.2.28 + SQLAlchemy async
+LLM:          Groq API (llama-3.3-70b-versatile) → Phi-3 4-bit local fallback
+RAG:          FAISS + BM25 (rank_bm25) + Cohere reranking
+Embeddings:   all-MiniLM-L6-v2 (sentence-transformers, CPU)
+Database:     PostgreSQL 15 (Docker)
+Cache:        Redis 7 (Docker)
+Auth:         JWT (python-jose) + bcrypt (passlib 4.0.1)
+Frontend:     React + Vite + Tailwind + Framer Motion + Three.js + Recharts
+Observability: LangSmith
+Email:        Gmail IMAP + SMTP (App Password)
+Notifications: Slack Incoming Webhooks
+GPU:          CUDA 12.1 (RTX 4050, optional — Phi-3 fallback only)
+```
+
+---
+
+## Project Structure
+
+```
+nexus/
+├── backend/
+│   ├── src/
+│   │   ├── agents/          # LangGraph pipeline
+│   │   │   ├── graph.py     # State machine + router + Slack notify
+│   │   │   ├── triage.py    # Agent 1: bind_tools classifier
+│   │   │   ├── context.py   # Agent 2: hybrid RAG + sender history
+│   │   │   ├── research.py  # Agent 3: fact extraction
+│   │   │   ├── draft.py     # Agent 4: KB-grounded writer
+│   │   │   ├── quality.py   # Agent 5: scorer + retry loop
+│   │   │   ├── tools.py     # 6 tools: search_kb, web_search, lookup_order...
+│   │   │   └── state.py     # AgentState TypedDict
+│   │   ├── routers/         # FastAPI endpoints
+│   │   ├── services/
+│   │   │   ├── kb_service.py      # BM25 + FAISS indexing
+│   │   │   ├── gmail_service.py   # IMAP poll + SMTP + whitelist
+│   │   │   └── slack_service.py   # Human review notifications
+│   │   ├── db.py            # SQLAlchemy models
+│   │   ├── auth.py          # JWT helpers
+│   │   └── main.py          # FastAPI app + Gmail scheduler lifespan
+│   ├── Dockerfile
+│   └── pyproject.toml
+├── frontend/
+│   └── src/
+│       ├── pages/
+│       │   ├── Dashboard.jsx    # 6-tab ops dashboard
+│       │   ├── AuthPage.jsx     # Login/register
+│       │   └── SharePage.jsx    # Public read-only view
+│       └── components/
+│           ├── PipelineCard.jsx         # Live agent animation
+│           ├── Analytics.jsx            # 4 Recharts
+│           ├── GmailPanel.jsx           # Gmail connect/poll
+│           ├── KBPanel.jsx              # KB upload + URL crawl
+│           ├── DocumentIntelligence.jsx # PDF risk analysis
+│           └── SharePanel.jsx           # Shareable link gen
+├── docker-compose.yml
+└── data/kb/                 # FAISS indexes (gitignored)
+```
+
+---
+
+## Setup
+
+### Prerequisites
+- Python 3.10+
+- Node 20+
+- Docker + Docker Compose
+- Groq API key (free at console.groq.com — 100k tokens/day)
+
+### 1. Clone and configure
+
+```bash
+git clone https://github.com/hamdan-ishfaq/NEXUS.git
+cd nexus
+cp backend/.env.example backend/.env
+# Edit .env with your API keys
+```
+
+### 2. Required environment variables
+
+```env
+DATABASE_URL=postgresql+asyncpg://nexus:nexus_password@localhost:5433/nexus_db
+GROQ_API_KEY=your_groq_key
+COHERE_API_KEY=your_cohere_key          # free tier available
+LANGCHAIN_API_KEY=your_langsmith_key    # optional, for observability
+KB_BASE_PATH=/path/to/nexus/data/kb
+WEBHOOK_DEFAULT_BUSINESS_ID=your_business_uuid
+GMAIL_USER=your@gmail.com
+GMAIL_APP_PASSWORD=your_app_password    # Google Account → 2FA → App Passwords
+SLACK_WEBHOOK_URL=https://hooks.slack.com/...  # optional
+SECRET_KEY=your_jwt_secret
+```
+
+### 3. Start database and cache
+
+```bash
+docker compose up -d db cache
+```
+
+### 4. Run backend
+
 ```bash
 cd backend
-uv sync
-uv run uvicorn src.main:app --reload --port 8002
+python -m venv .venv && source .venv/bin/activate
+pip install uv
+uv pip install -e ".[ml,dev]"
+uvicorn src.main:app --host 0.0.0.0 --port 8002 --reload
 ```
 
-### Frontend
+### 5. Run frontend
+
 ```bash
 cd frontend
 npm install
-npm run dev
+npm run dev -- --host
 ```
 
-## Status
-🚧 Active development
+Open `http://localhost:5173` — register an account and start processing.
+
+---
+
+## Key API Endpoints
+
+```
+POST /auth/register          — create account
+POST /auth/login             — JWT token (24h)
+GET  /api/stream/process     — SSE streaming pipeline
+POST /api/businesses/{id}/kb          — add KB document
+POST /api/businesses/{id}/kb/crawl    — crawl URL into KB
+POST /api/gmail/connect      — connect Gmail inbox
+POST /api/gmail/poll         — manual poll trigger
+GET  /api/analytics/{id}     — category/quality/volume metrics
+GET  /api/share/view/{token} — public dashboard (no auth)
+POST /webhook/generic/{id}   — ingest from any webhook source
+```
+
+---
+
+## Gmail Setup
+
+1. Enable 2-Factor Authentication on your Google Account
+2. Go to Google Account → Security → App Passwords
+3. Generate an app password for "Mail"
+4. Add to `.env` as `GMAIL_APP_PASSWORD`
+5. Connect via the GMAIL tab in the dashboard
+
+The system polls every 5 minutes (configurable) and only processes emails from your whitelist — other emails are untouched.
+
+---
+
+## Shareable Client Dashboard
+
+Generate a read-only link from the SHARE tab and send it to clients during sales calls. They see live automation stats, recent items, and pipeline performance — no login required, auto-refreshes every 10 seconds.
+
+---
+
+## Built For
+
+Upwork freelance projects in:
+- Customer support automation
+- Email triage and auto-response agents
+- Document processing and risk analysis
+- Agentic workflow implementation
+
+---
+
+## License
+
+MIT
