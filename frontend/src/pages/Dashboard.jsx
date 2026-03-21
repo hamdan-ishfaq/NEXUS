@@ -20,7 +20,7 @@ const SAMPLE_INPUTS = [
 ]
 
 export default function Dashboard() {
-  const { items, submit, approve } = useStream()
+  const { items, submit, approve } = useStream(BUSINESS_ID)
   const [text, setText] = useState('')
   const [itemType, setItemType] = useState('email')
   const [submitting, setSubmitting] = useState(false)

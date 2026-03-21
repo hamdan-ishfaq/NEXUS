@@ -15,12 +15,32 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 
 from src.auth import get_current_user
+import json
+import redis as _redis
+
+_redis_client = _redis.Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6380/0"), decode_responses=True)
+_GMAIL_STATE_KEY = "nexus:gmail_state"
+
+def _load_gmail_state() -> dict:
+    try:
+        raw = _redis_client.get(_GMAIL_STATE_KEY)
+        if raw:
+            return json.loads(raw)
+    except Exception:
+        pass
+    return {"connected": False, "last_poll": None, "last_count": 0, "auto_reply": True, "poll_running": False, "error": None}
+
+def _save_gmail_state(state: dict):
+    try:
+        _redis_client.set(_GMAIL_STATE_KEY, json.dumps(state))
+    except Exception:
+        pass
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/gmail", tags=["gmail"])
 
 # In-memory state (replace with DB for production)
-_gmail_state = {
+_gmail_state = _load_gmail_state() or {
     "connected":    False,
     "last_poll":    None,
     "last_count":   0,
@@ -69,10 +89,12 @@ async def test_connection(current_user=Depends(get_current_user)):
         mail.logout()
         _gmail_state["connected"] = True
         _gmail_state["error"]     = None
+        _save_gmail_state(_gmail_state)
         return {"status": "connected", "gmail_user": gmail_user}
     except Exception as e:
         _gmail_state["connected"] = False
         _gmail_state["error"]     = str(e)
+        _save_gmail_state(_gmail_state)
         raise HTTPException(status_code=400, detail=f"Connection failed: {e}")
 
 
@@ -108,6 +130,7 @@ async def manual_poll(
             logger.error(f"[GMAIL] Poll error: {e}")
         finally:
             _gmail_state["poll_running"] = False
+            _save_gmail_state(_gmail_state)
 
     background_tasks.add_task(run_poll)
     return {"status": "started", "message": "Polling Gmail in background..."}
@@ -127,6 +150,7 @@ async def update_settings(
     current_user  = Depends(get_current_user),
 ):
     _gmail_state["auto_reply"] = body.auto_reply
+    _save_gmail_state(_gmail_state)
     return {"auto_reply": _gmail_state["auto_reply"]}
 
 

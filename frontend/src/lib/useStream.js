@@ -2,14 +2,14 @@ import { useState, useCallback, useRef, useEffect } from 'react'
 
 const API = ''
 
-export function useStream() {
+export function useStream(businessId) {
   const [items, setItems] = useState([])
   const esRef = useRef(null)
   const polledIds = useRef(new Set())
 
   // Poll DB every 5s for webhook-delivered items
   useEffect(() => {
-    const businessId = 'c73b1e56-f846-4938-b318-62c769a193b5'
+    
     const poll = async () => {
       try {
         const r = await fetch(`${API}/api/items?business_id=${businessId}&limit=20`)

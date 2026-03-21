@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     # Auth
     secret_key: str = "dev-secret-change-in-production"
     algorithm: str = "HS256"
-    access_token_expire_minutes: int = 60
+    access_token_expire_minutes: int = 1440
 
     # Database
     database_url: str = "postgresql+asyncpg://nexus:nexus_password@localhost:5433/nexus_db"
