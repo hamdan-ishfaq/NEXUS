@@ -1,6 +1,7 @@
 import { useState, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 
+import { apiFetch } from '../lib/api'
 const API = ''
 
 const AGENTS = ['triage', 'context', 'research', 'draft', 'quality', 'router']
@@ -31,7 +32,7 @@ export default function DocumentIntelligence({ businessId, onComplete }) {
     formData.append('file', file)
 
     try {
-      const res = await fetch(`${API}/api/documents/upload`, {
+      const res = await apiFetch(`${API}/api/documents/upload`, {
         method: 'POST',
         body: formData,
       })

@@ -8,7 +8,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 from passlib.context import CryptContext
 from sqlalchemy import select
@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import get_db, User, Business, BusinessUser, UserRole
 from src.auth import create_access_token, get_current_user
+from src.ratelimit import limit_login, limit_register, reset_login
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -55,7 +56,8 @@ class MeResponse(BaseModel):
 # Register — creates user + business + membership in one transaction
 # ---------------------------------------------------------------------------
 
-@router.post("/register", response_model=TokenResponse, status_code=201)
+@router.post("/register", response_model=TokenResponse, status_code=201,
+             dependencies=[Depends(limit_register)])
 async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
     # Check email not taken
     existing = await db.execute(select(User).where(User.email == body.email))
@@ -112,7 +114,8 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
 # ---------------------------------------------------------------------------
 
 @router.post("/login", response_model=TokenResponse)
-async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)):
+async def login(body: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    await limit_login(request, body.email)
     result = await db.execute(select(User).where(User.email == body.email))
     user = result.scalar_one_or_none()
 
@@ -121,6 +124,8 @@ async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
         )
+
+    await reset_login(request, body.email)
 
     # Get first business for this user
     biz_result = await db.execute(

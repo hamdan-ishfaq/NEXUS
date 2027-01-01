@@ -7,15 +7,19 @@ GET  /api/businesses/{id}/kb      — list KB docs
 DELETE /api/businesses/{id}/kb/{doc_id} — remove a KB doc
 """
 
+import logging
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from src.db import AsyncSessionLocal, Business, KBDoc
+from src.auth import get_business_access, get_current_user
+from src.db import AsyncSessionLocal, Business, BusinessUser, KBDoc, User, UserRole
+from src.webhook_auth import business_webhook_key
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/businesses", tags=["businesses"])
 
 
@@ -51,7 +55,7 @@ class KBDocResponse(BaseModel):
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 @router.post("", response_model=BusinessResponse, status_code=201)
-async def create_business(body: CreateBusinessRequest):
+async def create_business(body: CreateBusinessRequest, user: User = Depends(get_current_user)):
     async with AsyncSessionLocal() as session:
         # check slug uniqueness
         existing = (await session.execute(
@@ -68,6 +72,7 @@ async def create_business(body: CreateBusinessRequest):
 
         )
         session.add(biz)
+        session.add(BusinessUser(business_id=biz.id, user_id=user.id, role=UserRole.OWNER))
         await session.commit()
         await session.refresh(biz)
         return BusinessResponse(
@@ -80,27 +85,29 @@ async def create_business(body: CreateBusinessRequest):
 
 
 @router.get("/{business_id}", response_model=BusinessResponse)
-async def get_business(business_id: str):
-    async with AsyncSessionLocal() as session:
-        row = await session.get(Business, uuid.UUID(business_id))
-        if not row:
-            raise HTTPException(status_code=404, detail="Business not found")
-        return BusinessResponse(
-            id=str(row.id),
-            name=row.name,
-            slug=row.slug,
-            confidence_threshold=float(row.confidence_threshold),
-            created_at=row.created_at,
-        )
+async def get_business(row: Business = Depends(get_business_access)):
+    return BusinessResponse(
+        id=str(row.id),
+        name=row.name,
+        slug=row.slug,
+        confidence_threshold=float(row.confidence_threshold),
+        created_at=row.created_at,
+    )
+
+
+@router.get("/{business_id}/webhook-secret")
+async def get_webhook_secret(business: Business = Depends(get_business_access)):
+    """The key this business uses to sign generic webhook calls."""
+    key = business_webhook_key(str(business.id))
+    if not key:
+        raise HTTPException(status_code=404, detail="Webhooks are not configured")
+    return {"secret": key, "algorithm": "HMAC-SHA256"}
 
 
 @router.post("/{business_id}/kb", response_model=KBDocResponse, status_code=201)
-async def add_kb_doc(business_id: str, body: AddKBDocRequest):
+async def add_kb_doc(body: AddKBDocRequest, business: Business = Depends(get_business_access)):
+    business_id = str(business.id)
     async with AsyncSessionLocal() as session:
-        biz = await session.get(Business, uuid.UUID(business_id))
-        if not biz:
-            raise HTTPException(status_code=404, detail="Business not found")
-
         import asyncio
         import os
         from pathlib import Path
@@ -151,16 +158,15 @@ class CrawlURLRequest(BaseModel):
     doc_type: str = "policy"
 
 @router.post("/{business_id}/kb/crawl", status_code=201)
-async def crawl_url_to_kb(business_id: str, body: CrawlURLRequest):
+async def crawl_url_to_kb(
+    body: CrawlURLRequest, business: Business = Depends(get_business_access)
+):
     """Crawl a URL and add its content to the KB."""
     import httpx as _httpx
     from bs4 import BeautifulSoup as _BS
     from pathlib import Path
 
-    async with AsyncSessionLocal() as session:
-        biz = await session.get(Business, uuid.UUID(business_id))
-        if not biz:
-            raise HTTPException(status_code=404, detail="Business not found")
+    business_id = str(business.id)
 
     # Crawl the URL
     try:
@@ -173,8 +179,9 @@ async def crawl_url_to_kb(business_id: str, body: CrawlURLRequest):
             tag.decompose()
         title = soup.title.string.strip() if soup.title else body.url
         text = soup.get_text(separator="\n", strip=True)[:8000]
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to crawl URL: {e}")
+    except Exception:
+        logger.exception("[KB] Crawl failed")
+        raise HTTPException(status_code=400, detail="Failed to crawl URL")
 
     # Save to KB
     async with AsyncSessionLocal() as session:
@@ -205,20 +212,20 @@ async def crawl_url_to_kb(business_id: str, body: CrawlURLRequest):
     return {"id": str(doc_id), "title": title, "url": body.url, "chars": len(text)}
 
 @router.get("/{business_id}/kb", response_model=list[KBDocResponse])
-async def list_kb_docs(business_id: str):
+async def list_kb_docs(business: Business = Depends(get_business_access)):
     async with AsyncSessionLocal() as session:
         rows = (await session.execute(
-            select(KBDoc).where(KBDoc.business_id == uuid.UUID(business_id))
+            select(KBDoc).where(KBDoc.business_id == business.id)
             .order_by(KBDoc.created_at.desc())
         )).scalars().all()
-        return [KBDocResponse(id=str(r.id), title=r.title, doc_type=r.doc_type, created_at=r.created_at) for r in rows]
+        return [KBDocResponse(id=str(r.id), title=r.filename, doc_type=r.source_type, created_at=r.created_at) for r in rows]
 
 
 @router.delete("/{business_id}/kb/{doc_id}", status_code=204)
-async def delete_kb_doc(business_id: str, doc_id: str):
+async def delete_kb_doc(doc_id: uuid.UUID, business: Business = Depends(get_business_access)):
     async with AsyncSessionLocal() as session:
-        doc = await session.get(KBDoc, uuid.UUID(doc_id))
-        if not doc or str(doc.business_id) != business_id:
+        doc = await session.get(KBDoc, doc_id)
+        if not doc or doc.business_id != business.id:
             raise HTTPException(status_code=404, detail="Doc not found")
         await session.delete(doc)
         await session.commit()

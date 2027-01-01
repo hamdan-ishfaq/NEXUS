@@ -5,13 +5,17 @@ POST /api/documents/upload  — upload PDF, extract text, run pipeline in docume
 
 import uuid
 import asyncio
+import logging
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from fastapi.responses import StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agents.graph import stream_pipeline
-from src.db import AsyncSessionLocal, Item
+from src.auth import get_current_user, require_member
+from src.db import AsyncSessionLocal, Item, User, get_db
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
 
@@ -60,8 +64,9 @@ async def _process_document(
 
     try:
         events = await loop.run_in_executor(None, collect)
-    except Exception as e:
-        yield _sse("error", {"item_id": item_id, "error": str(e)})
+    except Exception:
+        logger.exception("[DOCS] Pipeline failed for item %s", item_id)
+        yield _sse("error", {"item_id": item_id, "error": "Processing failed"})
         return
 
     for node_name, state in events:
@@ -97,8 +102,9 @@ async def _process_document(
             )
             session.add(item)
             await session.commit()
-    except Exception as e:
-        yield _sse("error", {"item_id": item_id, "error": f"DB: {e}"})
+    except Exception:
+        logger.exception("[DOCS] Save failed for item %s", item_id)
+        yield _sse("error", {"item_id": item_id, "error": "Could not save the result"})
         return
 
     yield _sse("complete", {
@@ -115,7 +121,10 @@ async def _process_document(
 async def upload_document(
     business_id: str = Form(...),
     file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
+    business_id = str((await require_member(db, user, business_id)).id)
     if not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files supported")
 
@@ -125,8 +134,9 @@ async def upload_document(
 
     try:
         text = _extract_pdf_text(file_bytes)
-    except Exception as e:
-        raise HTTPException(status_code=422, detail=f"PDF extraction failed: {e}")
+    except Exception:
+        logger.exception("[DOCS] PDF extraction failed")
+        raise HTTPException(status_code=422, detail="PDF extraction failed")
 
     if len(text.strip()) < 50:
         raise HTTPException(status_code=422, detail="PDF appears to be empty or scanned (no extractable text)")

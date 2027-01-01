@@ -29,6 +29,7 @@ TEST_DB_URL = os.getenv("NEXUS_TEST_DATABASE_URL", "")
 pytestmark = pytest.mark.skipif(not TEST_DB_URL, reason="NEXUS_TEST_DATABASE_URL not set")
 
 ORIGINAL_DRAFT = "Thanks for writing. Your order ships on Monday."
+ANONYMOUS = {"Authorization": ""}  # overrides the client's default login
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -65,7 +66,11 @@ async def app_client(monkeypatch, tmp_path):
     app.include_router(router)
     transport = httpx.ASGITransport(app=app)
     client = httpx.AsyncClient(transport=transport, base_url="http://test")
-    created = {"business_ids": []}
+    # Requests are made by a logged-in member of every business _new_item creates,
+    # unless a test passes other headers.
+    member = await _new_reviewer("default")
+    client.headers.update(_auth(member))
+    created = {"business_ids": [], "member": member}
     try:
         yield client, created
     finally:
@@ -91,7 +96,8 @@ async def _new_item(created, status=db_mod.ItemStatus.PENDING_HUMAN, draft=ORIGI
         session.add(item)
         await session.commit()
         created["business_ids"].append(biz.id)
-        return str(item.id)
+    await _join(created["member"], biz.id)
+    return str(item.id)
 
 
 async def _join(user, business_id):
@@ -245,37 +251,64 @@ async def test_second_review_gets_409_naming_the_first_reviewer(app_client):
     assert row.reviewed_by == alice.id
 
 
-async def test_conflict_hides_reviewer_from_anonymous_caller(app_client):
+async def _assert_untouched(item_id):
+    row = await _load(item_id)
+    assert row.status == db_mod.ItemStatus.PENDING_HUMAN
+    assert row.draft_response == ORIGINAL_DRAFT
+    assert row.reviewed_by is None
+
+
+async def test_review_without_login_is_401_and_changes_nothing(app_client):
+    client, created = app_client
+    item_id = await _new_item(created)
+
+    r = await client.patch(f"/api/items/{item_id}", json={"action": "approve"}, headers=ANONYMOUS)
+
+    assert r.status_code == 401
+    await _assert_untouched(item_id)
+
+
+async def test_user_of_another_business_gets_404_and_changes_nothing(app_client):
+    client, created = app_client
+    item_id = await _new_item(created)
+    await _new_item(created)  # creates the second business
+    outsider = await _new_reviewer("outsider")
+    await _join(outsider, created["business_ids"][1])
+
+    r = await client.patch(
+        f"/api/items/{item_id}", json={"action": "edit", "edited_response": "Mine now"},
+        headers=_auth(outsider),
+    )
+
+    assert r.status_code == 404
+    await _assert_untouched(item_id)
+
+
+async def test_decided_item_tells_strangers_nothing(app_client):
     client, created = app_client
     item_id = await _new_item(created)
     alice = await _new_reviewer("alice")
     await _join(alice, created["business_ids"][-1])
     await client.patch(f"/api/items/{item_id}", json={"action": "approve"}, headers=_auth(alice))
-
-    r = await client.patch(f"/api/items/{item_id}", json={"action": "reject"})
-
-    assert r.status_code == 409
-    assert "Already approved by another reviewer at " in r.json()["detail"]
-    assert alice.email not in r.text
-
-
-async def test_conflict_hides_reviewer_from_user_of_another_business(app_client):
-    client, created = app_client
-    item_id = await _new_item(created)
-    await _new_item(created)  # creates the second business
-    alice = await _new_reviewer("alice")
     outsider = await _new_reviewer("outsider")
-    item_biz = created["business_ids"][0]  # the item above belongs to the first business
-    other_biz = created["business_ids"][1]
-    await _join(alice, item_biz)
-    await _join(outsider, other_biz)
-    await client.patch(f"/api/items/{item_id}", json={"action": "approve"}, headers=_auth(alice))
 
-    r = await client.patch(f"/api/items/{item_id}", json={"action": "reject"}, headers=_auth(outsider))
+    anonymous = await client.patch(
+        f"/api/items/{item_id}", json={"action": "reject"}, headers=ANONYMOUS
+    )
+    other = await client.patch(
+        f"/api/items/{item_id}", json={"action": "reject"}, headers=_auth(outsider)
+    )
 
-    assert r.status_code == 409
-    assert "another reviewer" in r.json()["detail"]
-    assert alice.email not in r.text
+    assert (anonymous.status_code, other.status_code) == (401, 404)
+    assert alice.email not in anonymous.text + other.text
+
+
+async def test_invalid_item_id_is_not_a_server_error(app_client):
+    client, _ = app_client
+
+    r = await client.patch("/api/items/not-a-uuid", json={"action": "approve"})
+
+    assert r.status_code == 422
 
 
 async def test_conflict_names_reviewer_to_member_of_same_business(app_client):

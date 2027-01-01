@@ -1,10 +1,10 @@
 import { useState, useCallback, useRef, useEffect } from 'react'
+import { apiFetch, readEvents } from './api'
 
 const API = ''
 
 export function useStream(businessId) {
   const [items, setItems] = useState([])
-  const esRef = useRef(null)
   const polledIds = useRef(new Set())
 
   // Poll DB every 5s for webhook-delivered items
@@ -12,7 +12,7 @@ export function useStream(businessId) {
     
     const poll = async () => {
       try {
-        const r = await fetch(`${API}/api/items?business_id=${businessId}&limit=20`)
+        const r = await apiFetch(`${API}/api/items?business_id=${businessId}&limit=20`)
         if (!r.ok) return
         const data = await r.json()
         const dbItems = Array.isArray(data) ? data : (data.items || [])
@@ -61,63 +61,73 @@ export function useStream(businessId) {
       created_at: new Date().toISOString(),
     }, ...prev])
 
-    const url = `${API}/api/stream/process?business_id=${encodeURIComponent(businessId)}&original_text=${encodeURIComponent(text)}&item_type=${itemType}`
-    const es = new EventSource(url)
-    esRef.current = es
+    // The server's id, once an event has told us what it is
+    let itemId = null
+    let finished = false
+    const markFailed = () => setItems(prev => prev.map(item =>
+      item.id === tempId || item.id === itemId ? { ...item, status: 'error' } : item
+    ))
 
-    es.addEventListener('agent_complete', (e) => {
-      const data = JSON.parse(e.data)
-      setItems(prev => prev.map(item =>
-        item.id === tempId
-          ? {
-              ...item,
-              id: data.item_id,   // replace temp id with real one after first event
-              agents: [...item.agents, data.agent],
-              category: data.category ?? item.category,
-              urgency: data.urgency ?? item.urgency,
-              quality_score: data.quality_score ?? item.quality_score,
-              route: data.route ?? item.route,
-            }
-          : item.id === data.item_id
-          ? {
-              ...item,
-              agents: [...(item.agents || []), data.agent],
-              category: data.category ?? item.category,
-              urgency: data.urgency ?? item.urgency,
-              quality_score: data.quality_score ?? item.quality_score,
-              route: data.route ?? item.route,
-            }
-          : item
-      ))
-    })
+    const onEvent = (event, data) => {
+      itemId = data.item_id ?? itemId
+      if (event === 'agent_complete') {
+        setItems(prev => prev.map(item =>
+          item.id === tempId
+            ? {
+                ...item,
+                id: data.item_id,   // replace temp id with real one after first event
+                agents: [...item.agents, data.agent],
+                category: data.category ?? item.category,
+                urgency: data.urgency ?? item.urgency,
+                quality_score: data.quality_score ?? item.quality_score,
+                route: data.route ?? item.route,
+              }
+            : item.id === data.item_id
+            ? {
+                ...item,
+                agents: [...(item.agents || []), data.agent],
+                category: data.category ?? item.category,
+                urgency: data.urgency ?? item.urgency,
+                quality_score: data.quality_score ?? item.quality_score,
+                route: data.route ?? item.route,
+              }
+            : item
+        ))
+      } else if (event === 'complete') {
+        finished = true
+        setItems(prev => prev.map(item =>
+          item.id === tempId || item.id === data.item_id
+            ? {
+                ...item,
+                id: data.item_id,
+                status: data.status,
+                route: data.route_reason,
+                would_have_been_automatic: data.would_have_been_automatic,
+                category: data.category,
+                urgency: data.urgency,
+                quality_score: data.quality_score,
+                draft_response: data.draft_response,
+                agents: ['triage', 'context', 'research', 'draft', 'quality', 'router'],
+              }
+            : item
+        ))
+      } else if (event === 'error') {
+        finished = true
+        markFailed()
+      }
+    }
 
-    es.addEventListener('complete', (e) => {
-      const data = JSON.parse(e.data)
-      setItems(prev => prev.map(item =>
-        item.id === tempId || item.id === data.item_id
-          ? {
-              ...item,
-              id: data.item_id,
-              status: data.status,
-              route: data.route_reason,
-              would_have_been_automatic: data.would_have_been_automatic,
-              category: data.category,
-              urgency: data.urgency,
-              quality_score: data.quality_score,
-              draft_response: data.draft_response,
-              agents: ['triage', 'context', 'research', 'draft', 'quality', 'router'],
-            }
-          : item
-      ))
-      es.close()
+    apiFetch(`${API}/api/stream/process`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ business_id: businessId, original_text: text, item_type: itemType }),
     })
-
-    es.addEventListener('error', (e) => {
-      setItems(prev => prev.map(item =>
-        item.id === tempId ? { ...item, status: 'error' } : item
-      ))
-      es.close()
-    })
+      .then(res => {
+        if (!res.ok) throw new Error(`${res.status}`)
+        return readEvents(res, onEvent)
+      })
+      .then(() => { if (!finished) markFailed() })
+      .catch(markFailed)
   }, [])
 
   // Throws an Error whose message is shown to the reviewer when the save fails.
@@ -125,7 +135,7 @@ export function useStream(businessId) {
     const body = { action, ...(editedResponse ? { edited_response: editedResponse } : {}) }
     let res
     try {
-      res = await fetch(`${API}/api/items/${itemId}`, {
+      res = await apiFetch(`${API}/api/items/${itemId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),

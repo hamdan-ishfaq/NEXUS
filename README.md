@@ -175,8 +175,16 @@ GMAIL_USER=your@gmail.com
 GMAIL_APP_PASSWORD=your_app_password    # Google Account → 2FA → App Passwords
 SLACK_WEBHOOK_URL=https://hooks.slack.com/...  # optional
 AUTO_SEND_ENABLED=false                          # true allows automatic replies; off by default
-SECRET_KEY=your_jwt_secret
+SECRET_KEY=                               # 32+ random characters
+WEBHOOK_SECRET=                           # 32+ random characters
+ENVIRONMENT=development                   # unset means production
+ALLOWED_ORIGINS=http://localhost:5173
 ```
+
+Outside `development` and `test` the backend refuses to start when `SECRET_KEY` or
+`WEBHOOK_SECRET` is missing or weak, or when the example database password is still in
+`DATABASE_URL`. In development an empty `SECRET_KEY` is replaced by a random one, so logins
+end when the backend restarts.
 
 ### 3. Start database and cache
 
@@ -191,6 +199,7 @@ cd backend
 python -m venv .venv && source .venv/bin/activate
 pip install uv
 uv pip install -e ".[ml,dev]"
+alembic upgrade head
 uvicorn src.main:app --host 0.0.0.0 --port 8002 --reload
 ```
 
@@ -202,7 +211,52 @@ npm install
 npm run dev -- --host
 ```
 
-Open `http://localhost:5173` — register an account and start processing.
+Open `http://localhost:5173` — register an account and start processing. Registering creates
+your own business; the SAMPLE button fills in a demo message.
+
+### 6. Demo an inbound webhook
+
+Webhooks must be signed. Get your business's key (the login response has `access_token`
+and `business_id`), then send a signed message:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8002/api/businesses/$BID/webhook-secret
+cd backend
+NEXUS_WEBHOOK_KEY=<secret from above> python scripts/send_test_webhook.py $BID "I was charged twice"
+```
+
+Or, logged in, without a signature: `POST /webhook/test/$BID` with the same
+`Authorization` header.
+
+### Tests
+
+The tests need PostgreSQL and Redis (`docker compose up -d db cache`). They run the
+migrations and only add rows with random names.
+
+```bash
+cd backend && pytest
+```
+
+The review tests in `tests/test_item_review.py` run only when `NEXUS_TEST_DATABASE_URL` is
+set. They **drop and rebuild the `public` schema** of that database, so point it at a
+throwaway one. Frontend tests: `cd frontend && npm test`.
+
+---
+
+## Security
+
+- Every route needs a login and membership of the business it touches, except `/health`,
+  register, login, share links and signed webhooks. A test fails when a new route is not covered.
+- Another business's data answers 404.
+- Login and register are rate limited in Redis.
+- Webhooks: generic uses HMAC-SHA256 over timestamp, business ID and body with a key per
+  business; Mailgun and SendGrid use their own signatures. Timestamps older than 5 minutes
+  and repeated requests are refused. A webhook without a configured key is switched off.
+- Share links are random, read-only, limited to one business and expire after at most 90 days.
+  Anyone who has the link sees recent message previews and drafts. The web server's own
+  access log contains the link, so protect those logs.
+- The Gmail mailbox belongs to the business in `WEBHOOK_DEFAULT_BUSINESS_ID`; only its
+  members can use the Gmail routes.
 
 ---
 
@@ -211,14 +265,14 @@ Open `http://localhost:5173` — register an account and start processing.
 ```
 POST /auth/register          — create account
 POST /auth/login             — JWT token (24h)
-GET  /api/stream/process     — SSE streaming pipeline
+POST /api/stream/process     — SSE streaming pipeline
 POST /api/businesses/{id}/kb          — add KB document
 POST /api/businesses/{id}/kb/crawl    — crawl URL into KB
 POST /api/gmail/connect      — connect Gmail inbox
 POST /api/gmail/poll         — manual poll trigger
 GET  /api/analytics/{id}     — category/quality/volume metrics
 GET  /api/share/view/{token} — public dashboard (no auth)
-POST /webhook/generic/{id}   — ingest from any webhook source
+POST /webhook/generic/{id}   — ingest from any webhook source (signed)
 ```
 
 ---

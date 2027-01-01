@@ -1,3 +1,4 @@
+import secrets
 from functools import lru_cache
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -9,8 +10,12 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Auth
-    secret_key: str = "dev-secret-change-in-production"
+    # Auth. No default secrets: outside development/test the app refuses to
+    # start when a secret is missing or weak (see check_secrets).
+    secret_key: str = ""
+    webhook_secret: str = ""            # signs generic webhooks, see webhook_auth.py
+    mailgun_signing_key: str = ""       # empty = Mailgun webhook disabled
+    sendgrid_webhook_public_key: str = ""  # empty = SendGrid webhook disabled
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 1440
 
@@ -34,8 +39,8 @@ class Settings(BaseSettings):
     # CORS
     allowed_origins: str = "http://localhost:5173,http://localhost:8002"
 
-    # App
-    environment: str = "development"
+    # App. Unset means production, so a forgotten variable cannot relax the checks.
+    environment: str = "production"
 
     # Automatic sending. OFF by default: while off, nothing is sent automatically
     # on any path (including Gmail); items that would have been automatic are
@@ -47,10 +52,41 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
 
     @property
+    def is_local(self) -> bool:
+        return self.environment.lower() in ("development", "test")
+
+    def check_startup(self) -> None:
+        """Raise RuntimeError when the configuration is not safe to run."""
+        problems = []
+        if "*" in self.allowed_origins:
+            problems.append("ALLOWED_ORIGINS must list exact origins, not '*'")
+        if not self.is_local:
+            for name, value in (("SECRET_KEY", self.secret_key),
+                                ("WEBHOOK_SECRET", self.webhook_secret)):
+                if _is_weak(value):
+                    problems.append(f"{name} is missing or weak (use 32+ random characters)")
+            if "nexus_password" in self.database_url:
+                problems.append("DATABASE_URL still uses the example password")
+        if problems:
+            raise RuntimeError("Refusing to start: " + "; ".join(problems))
+
+    @property
     def use_grok(self) -> bool:
         return bool(self.grok_api_key) and not self.force_local_llm
 
 
+_PLACEHOLDERS = ("change", "your_", "your-", "dev-secret", "replace", "example")
+
+
+def _is_weak(value: str) -> bool:
+    lowered = value.lower()
+    return len(value) < 32 or len(set(value)) < 10 or any(p in lowered for p in _PLACEHOLDERS)
+
+
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    settings = Settings()
+    if not settings.secret_key and settings.is_local:
+        # Random per process: login tokens stop working after a restart.
+        settings.secret_key = secrets.token_urlsafe(48)
+    return settings

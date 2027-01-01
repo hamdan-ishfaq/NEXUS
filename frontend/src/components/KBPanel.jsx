@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 
+import { apiFetch } from '../lib/api'
 const API = ''
 
 const DOC_TYPES = ['faq', 'policy', 'pricing', 'ticket']
@@ -20,7 +21,7 @@ export default function KBPanel({ businessId }) {
     setCrawling(true)
     setStatus(null)
     try {
-      const res = await fetch(`${API}/api/businesses/${businessId}/kb/crawl`, {
+      const res = await apiFetch(`${API}/api/businesses/${businessId}/kb/crawl`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: urlInput.trim(), doc_type: docType }),
@@ -42,7 +43,7 @@ export default function KBPanel({ businessId }) {
     setStatus(null)
 
     try {
-      const res = await fetch(`${API}/api/businesses/${businessId}/kb`, {
+      const res = await apiFetch(`${API}/api/businesses/${businessId}/kb`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title: title.trim(), content: content.trim(), doc_type: docType }),

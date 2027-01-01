@@ -6,6 +6,7 @@ import {
   LineChart, Line,
 } from 'recharts'
 
+import { apiFetch } from '../lib/api'
 const API = ''
 
 const CATEGORY_COLORS = {
@@ -55,7 +56,7 @@ export default function Analytics({ businessId }) {
     const load = async () => {
       try {
         const bid = businessId || '596b7987-7670-4c70-a442-9efedce40f63'
-        const r = await fetch(`${API}/api/analytics/${bid}`)
+        const r = await apiFetch(`${API}/api/analytics/${bid}`)
         if (!r.ok) throw new Error(`${r.status}`)
         setData(await r.json())
         setLoading(false)

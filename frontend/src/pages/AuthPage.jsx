@@ -181,11 +181,6 @@ export default function AuthPage() {
             </button>
           </div>
         </div>
-
-        {/* Demo credentials hint */}
-        <p className="text-center font-mono text-[8px] text-muted mt-4">
-          Demo: demo@nexus.ai / nexus123
-        </p>
       </motion.div>
     </div>
   )

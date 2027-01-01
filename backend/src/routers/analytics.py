@@ -7,17 +7,19 @@ All from existing items table — no new tables needed.
 from __future__ import annotations
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 
-from src.db import AsyncSessionLocal
+from src.auth import get_business_access
+from src.db import AsyncSessionLocal, Business
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
 
 @router.get("/{business_id}")
-async def get_analytics(business_id: str):
+async def get_analytics(business: Business = Depends(get_business_access)):
+    business_id = str(business.id)
     async with AsyncSessionLocal() as session:
         try:
             # Overall stats
@@ -105,4 +107,4 @@ async def get_analytics(business_id: str):
 
         except Exception as e:
             logger.error(f"[ANALYTICS] {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise HTTPException(status_code=500, detail="Could not load analytics")

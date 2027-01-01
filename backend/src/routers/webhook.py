@@ -6,7 +6,8 @@ Accepts inbound email from:
   - Generic JSON webhook    (application/json)
 
 All routes feed into the same pipeline as manual submissions.
-The webhook secret prevents unauthorized POSTs.
+SendGrid, Mailgun and generic calls must be signed (src/webhook_auth.py).
+The test route needs a logged-in member of the business.
 """
 from __future__ import annotations
 import logging
@@ -14,11 +15,15 @@ import os
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Form, Header, HTTPException, Request, BackgroundTasks
+from fastapi import APIRouter, Depends, Request, BackgroundTasks
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from src.db import AsyncSessionLocal, Item, ItemType, ItemStatus
+from src.auth import get_business_access
+from src.db import AsyncSessionLocal, Business, Item, ItemType, ItemStatus
+from src.webhook_auth import (
+    require_business, verify_generic, verify_mailgun, verify_sendgrid,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +132,7 @@ async def _persist_and_run(
             item = await session.get(Item, uuid.UUID(item_id))
             if item:
                 item.status = ItemStatus.PENDING_HUMAN
-                item.route_reason = f"pipeline_error: {e}"
+                item.route_reason = "pipeline_error"
                 await session.commit()
 
 
@@ -136,24 +141,22 @@ async def _persist_and_run(
 # POST /webhook/sendgrid/{business_id}
 # ---------------------------------------------------------------------------
 
-@router.post("/sendgrid/{business_id}")
+@router.post("/sendgrid/{business_id}", dependencies=[Depends(verify_sendgrid)])
 async def sendgrid_webhook(
-    business_id:    str,
     background_tasks: BackgroundTasks,
     request:        Request,
-    # SendGrid posts these as form fields
-    text:           str = Form(default=""),
-    html:           str = Form(default=""),
-    subject:        str = Form(default=""),
-    sender:         str = Form(default=""),
-    to:             str = Form(default=""),
-    envelope:       str = Form(default=""),
+    business_id:    str = Depends(require_business),
 ):
     """
     Endpoint for SendGrid Inbound Parse webhook.
     Set your SendGrid inbound parse URL to:
-    https://YOUR_NGROK_URL/webhook/sendgrid/{business_id}
+    https://YOUR_HOST/webhook/sendgrid/{business_id}
+    and attach a security policy with signature verification.
     """
+    # Read the form here, after the signature was checked on the raw body.
+    form = await request.form()
+    text, html = str(form.get("text", "")), str(form.get("html", ""))
+    subject, sender = str(form.get("subject", "")), str(form.get("sender", ""))
     original_text = _clean_email_text(text, html)
 
     if not original_text:
@@ -184,20 +187,20 @@ async def sendgrid_webhook(
 # POST /webhook/mailgun/{business_id}
 # ---------------------------------------------------------------------------
 
-@router.post("/mailgun/{business_id}")
+@router.post("/mailgun/{business_id}", dependencies=[Depends(verify_mailgun)])
 async def mailgun_webhook(
-    business_id:    str,
     background_tasks: BackgroundTasks,
-    body_plain:     str = Form(default="", alias="body-plain"),
-    body_html:      str = Form(default="", alias="body-html"),
-    subject:        str = Form(default=""),
-    sender:         str = Form(default=""),
+    request:        Request,
+    business_id:    str = Depends(require_business),
 ):
     """
     Endpoint for Mailgun inbound routes.
     Set your Mailgun route action to:
-    forward("https://YOUR_NGROK_URL/webhook/mailgun/{business_id}")
+    forward("https://YOUR_HOST/webhook/mailgun/{business_id}")
     """
+    form = await request.form()
+    body_plain, body_html = str(form.get("body-plain", "")), str(form.get("body-html", ""))
+    subject, sender = str(form.get("subject", "")), str(form.get("sender", ""))
     original_text = _clean_email_text(body_plain, body_html)
 
     if not original_text:
@@ -228,18 +231,20 @@ class GenericWebhookPayload(BaseModel):
     subject:    str = ""
 
 
-@router.post("/generic/{business_id}")
+@router.post("/generic/{business_id}", dependencies=[Depends(verify_generic)])
 async def generic_webhook(
-    business_id:     str,
-    body:            GenericWebhookPayload,
+    body:             GenericWebhookPayload,
     background_tasks: BackgroundTasks,
-    x_webhook_secret: str = Header(default=""),
+    business_id:      str = Depends(require_business),
 ):
     """
-    Generic JSON webhook — works with Zapier, Make, n8n, or any HTTP tool.
+    Generic JSON webhook — works with Zapier, Make, n8n, or any HTTP tool
+    that can compute an HMAC.
 
-    Optional: set WEBHOOK_SECRET in .env and pass it as X-Webhook-Secret header
-    for security.
+    Headers:
+      X-Webhook-Timestamp: unix time in seconds
+      X-Webhook-Signature: hex HMAC-SHA256 of "<timestamp>.<business_id>." + raw body,
+                           keyed with GET /api/businesses/{id}/webhook-secret
 
     Example payload:
     {
@@ -249,11 +254,6 @@ async def generic_webhook(
       "subject": "Optional subject"
     }
     """
-    # Optional secret verification
-    expected_secret = os.getenv("WEBHOOK_SECRET", "")
-    if expected_secret and x_webhook_secret != expected_secret:
-        raise HTTPException(status_code=401, detail="Invalid webhook secret")
-
     if not body.text.strip():
         return JSONResponse({"status": "ignored", "reason": "empty text"})
 
@@ -284,13 +284,13 @@ async def generic_webhook(
 
 @router.post("/test/{business_id}")
 async def test_webhook(
-    business_id:     str,
     background_tasks: BackgroundTasks,
+    business:         Business = Depends(get_business_access),
 ):
     """
-    Fires a test item through the pipeline for a given business.
-    No auth required — useful for demos.
+    Fires a test item through the pipeline. Needs a logged-in member.
     """
+    business_id = str(business.id)
     test_messages = [
         "Hi, I was charged twice for Order #4521 this month. Can you help?",
         "Your API has been returning 500 errors since this morning. This is urgent.",
