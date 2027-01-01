@@ -30,6 +30,7 @@ PUBLIC = {
 }
 SIGNED = {
     ("POST", "/webhook/generic/{business_id}"): "verify_generic",
+    ("POST", "/webhook/generic/{business_id}/status"): "verify_generic",
     ("POST", "/webhook/mailgun/{business_id}"): "verify_mailgun",
     ("POST", "/webhook/sendgrid/{business_id}"): "verify_sendgrid",
 }
