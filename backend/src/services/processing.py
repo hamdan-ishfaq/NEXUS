@@ -43,7 +43,12 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-_prepared: set[str] = set()   # databases whose checkpoint tables this process has checked
+def _tables_ready(connection) -> bool:
+    """Asked each time: the database may have been rebuilt while this process ran."""
+    if connection.execute("SELECT to_regclass('checkpoint_migrations') AS t").fetchone()["t"] is None:
+        return False
+    latest = connection.execute("SELECT max(v) AS v FROM checkpoint_migrations").fetchone()["v"]
+    return latest is not None and latest >= len(PostgresSaver.MIGRATIONS) - 1
 
 
 def prepare_checkpoints() -> None:
@@ -58,7 +63,7 @@ def checkpointer():
     with psycopg.connect(url, autocommit=True, prepare_threshold=0,
                          row_factory=dict_row) as connection:
         saver = PostgresSaver(connection)
-        if url not in _prepared:
+        if not _tables_ready(connection):
             # try-lock and poll: a blocked lock would stall CREATE INDEX CONCURRENTLY
             while not connection.execute(
                 "SELECT pg_try_advisory_lock(%s) AS ok", (_SETUP_LOCK,)
@@ -68,7 +73,6 @@ def checkpointer():
                 saver.setup()
             finally:
                 connection.execute("SELECT pg_advisory_unlock(%s)", (_SETUP_LOCK,))
-            _prepared.add(url)
         yield saver
 
 
