@@ -10,16 +10,16 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from src.db import init_db, close_db
-from src.routers.items import router as items_router
-from src.routers.businesses import router as businesses_router
-from src.routers.stream import router as stream_router
-from src.routers.documents import router as documents_router
-from src.routers.auth import router as auth_router
-from src.routers.webhook import router as webhook_router
-from src.routers.analytics import router as analytics_router
-from src.routers.share import router as share_router
-from src.routers.gmail import router as gmail_router
+from src.db import init_db, close_db  # noqa: E402  (must follow load_dotenv)
+from src.routers.items import router as items_router  # noqa: E402  (must follow load_dotenv)
+from src.routers.businesses import router as businesses_router  # noqa: E402  (must follow load_dotenv)
+from src.routers.stream import router as stream_router  # noqa: E402  (must follow load_dotenv)
+from src.routers.documents import router as documents_router  # noqa: E402  (must follow load_dotenv)
+from src.routers.auth import router as auth_router  # noqa: E402  (must follow load_dotenv)
+from src.routers.webhook import router as webhook_router  # noqa: E402  (must follow load_dotenv)
+from src.routers.analytics import router as analytics_router  # noqa: E402  (must follow load_dotenv)
+from src.routers.share import router as share_router  # noqa: E402  (must follow load_dotenv)
+from src.routers.gmail import router as gmail_router  # noqa: E402  (must follow load_dotenv)
 
 
 @asynccontextmanager

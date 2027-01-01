@@ -16,7 +16,6 @@ import logging
 import os
 import re
 import smtplib
-import time
 from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -256,7 +255,7 @@ def poll_and_process(business_id: str, auto_reply: bool = True):
             # Auto-reply if quality is high enough
             # Save to DB using psycopg2 (avoids asyncio event loop conflict)
             try:
-                import psycopg2 as _psycopg2, uuid as _uuid2
+                import psycopg2 as _psycopg2
                 _db_url = os.getenv("DATABASE_URL", "").replace("postgresql+asyncpg://", "postgresql://")
                 _conn = _psycopg2.connect(_db_url)
                 _cur = _conn.cursor()

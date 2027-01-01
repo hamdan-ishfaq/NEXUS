@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from src.agents.graph import stream_pipeline
-from src.db import AsyncSessionLocal, Item, Business
+from src.db import AsyncSessionLocal, Item
 import uuid as _uuid
 
 router = APIRouter(prefix="/api/stream", tags=["stream"])

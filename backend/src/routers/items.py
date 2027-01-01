@@ -12,9 +12,9 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import select, update
+from sqlalchemy import select
 
-from src.db import AsyncSessionLocal, Item, AgentTrace
+from src.db import AsyncSessionLocal, Item
 from src.agents.graph import run_pipeline
 
 router = APIRouter(prefix="/api/items", tags=["items"])
@@ -157,7 +157,8 @@ async def review_item(item_id: str, body: ApproveRequest):
                 learn_path = os.path.join(kb_dir, f"approved_{row.id}.txt")
                 with open(learn_path, "w") as f:
                     f.write(f"Q: {row.original_text[:500]}\nA: {row.draft_response}\n")
-                import asyncio, logging
+                import asyncio
+                import logging
                 loop = asyncio.get_event_loop()
                 loop.run_in_executor(None, build_index, str(row.business_id), kb_dir)
                 logging.getLogger(__name__).info(f"[AUTOLEARN] Saved approved item {row.id} to KB")

@@ -6,7 +6,6 @@ All from existing items table — no new tables needed.
 """
 from __future__ import annotations
 import logging
-from datetime import datetime, timedelta
 
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import text
