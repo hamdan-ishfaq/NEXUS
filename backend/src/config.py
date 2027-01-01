@@ -74,6 +74,10 @@ class Settings(BaseSettings):
     # One-process demo mode: the API also runs the jobs and the schedule (src/inline.py).
     run_jobs_in_api: bool = False
 
+    # Web search by the research step. OFF by default: it sends words from customers'
+    # messages to an outside search engine.
+    web_search_enabled: bool = False
+
     # Public demo. OFF by default. While on, anyone can open a throwaway workspace without
     # registering (src/services/demo.py), and new messages are limited for every workspace,
     # because strangers then use the model quota.

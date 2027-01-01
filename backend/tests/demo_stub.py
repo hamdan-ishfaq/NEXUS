@@ -73,7 +73,7 @@ def _message(prompt):
     return found.group(1) if found else prompt
 
 
-def run_agent_loop(system_prompt, user_message, tools, max_iterations=4, agent_name="agent"):
+def run_agent_loop(system_prompt, user_message, tools, answer, max_iterations=4, agent_name="agent", fast=False):
     time.sleep(STEP_SECONDS)
     if agent_name == "TRIAGE":
         text = user_message.split("Classify this inbound item:")[-1].lower()

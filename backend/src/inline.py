@@ -48,6 +48,8 @@ def start():
             pool.submit(_run, handlers[task], str(object_id))
         return True
 
+    pool.submit(_run, processing.prepare_checkpoints)  # before the first message
+
     def schedule():
         since_gmail = 0
         while True:

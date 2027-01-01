@@ -37,7 +37,7 @@ def _step(name: str, prompt: str) -> None:
         raise failures[name].pop(0)
 
 
-def run_agent_loop(system_prompt, user_message, tools, max_iterations=4, agent_name="agent"):
+def run_agent_loop(system_prompt, user_message, tools, answer, max_iterations=4, agent_name="agent", fast=False):
     _step(agent_name, user_message)
     if agent_name == "DRAFT":
         prompts.append(user_message)

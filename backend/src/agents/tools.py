@@ -10,6 +10,8 @@ import re
 
 from langchain_core.tools import tool
 
+from src.config import get_settings
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -90,10 +92,11 @@ def web_search(query: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Tool 3 — Order Lookup (mock DB — replace with real DB query in production)
+# Tool 3 — Order lookup. No shop system is connected: these are invented orders, offered
+# only in demo mode (see order_tools), so a real customer is never told about them.
 # ---------------------------------------------------------------------------
 
-_MOCK_ORDERS = {
+_SAMPLE_ORDERS = {
     "4521": {"order_id": "4521", "status": "delivered", "date": "2026-03-10",
              "amount": 49.99, "product": "Pro Subscription", "charges": 2,
              "note": "Duplicate charge detected on 2026-03-10 and 2026-03-11"},
@@ -114,7 +117,7 @@ def lookup_order(order_id: str) -> str:
     # Strip common prefixes like #4521 → 4521
     clean_id = re.sub(r'[^0-9a-zA-Z]', '', order_id)
 
-    order = _MOCK_ORDERS.get(clean_id)
+    order = _SAMPLE_ORDERS.get(clean_id)
     if not order:
         return f"Order #{clean_id} not found in system. Customer may need to verify the order number."
 
@@ -277,6 +280,16 @@ def analyze_sentiment(text: str) -> str:
 # Exports
 # ---------------------------------------------------------------------------
 
+def order_tools() -> list:
+    """The order lookup, only where its invented orders cannot mislead anyone."""
+    return [lookup_order] if get_settings().demo_mode else []
+
+
+def web_tools() -> list:
+    """Web search sends words from the customer's message to a search engine, so it is opt-in."""
+    return [web_search] if get_settings().web_search_enabled else []
+
+
 def make_search_kb(business_id: str):
     """
     Returns a search_kb tool with business_id baked in.
@@ -284,7 +297,7 @@ def make_search_kb(business_id: str):
     """
     from langchain_core.tools import tool as _tool
 
-    @_tool
+    @_tool("search_kb")
     def search_kb_for_business(query: str) -> str:
         """Search the business knowledge base for relevant policies, FAQs, or product info.
         Use when you need to find information to answer the customer's question."""

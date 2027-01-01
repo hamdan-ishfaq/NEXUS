@@ -19,8 +19,7 @@ export AUTO_SEND_ENABLED=false OUTBOUND_SENDING_ENABLED=false
 PYTHON="${PYTHON:-python}"
 cd ../backend
 export PYTHONPATH="$PWD:$PWD/tests"
-# The worker and scheduler log to stderr: Playwright stops reading stdout once they are
-# ready, and a worker that cannot write its log stops working.
+# The worker and scheduler log to stderr, where Playwright waits for "ready" and shows the lines.
 case "$1" in
   api)
     "$PYTHON" -m alembic upgrade head

@@ -15,7 +15,7 @@ load_dotenv()
 
 import redis  # noqa: E402  (must follow load_dotenv)
 from celery.signals import (  # noqa: E402  (must follow load_dotenv)
-    setup_logging as celery_logging, worker_process_init, worker_ready,
+    setup_logging as celery_logging, worker_init, worker_process_init, worker_ready,
 )
 
 from src import jobs, syncdb  # noqa: E402  (must follow load_dotenv)
@@ -40,6 +40,11 @@ app.conf.beat_schedule = {
 @celery_logging.connect
 def _keep_our_logging(**_):
     setup_logging()  # connecting this signal stops Celery from setting up its own
+
+
+@worker_init.connect
+def _prepare(**_):
+    processing.prepare_checkpoints()  # before the first message, which must not wait for it
 
 
 @worker_ready.connect

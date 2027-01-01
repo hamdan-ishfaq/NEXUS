@@ -43,21 +43,32 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+_prepared: set[str] = set()   # databases whose checkpoint tables this process has checked
+
+
+def prepare_checkpoints() -> None:
+    """Create the checkpoint tables. Called at startup, so no message has to wait for it."""
+    with checkpointer():
+        pass
+
+
 @contextmanager
 def checkpointer():
     url = syncdb.database_url("")
     with psycopg.connect(url, autocommit=True, prepare_threshold=0,
                          row_factory=dict_row) as connection:
         saver = PostgresSaver(connection)
-        # try-lock and poll: a blocked lock would stall CREATE INDEX CONCURRENTLY
-        while not connection.execute(
-            "SELECT pg_try_advisory_lock(%s) AS ok", (_SETUP_LOCK,)
-        ).fetchone()["ok"]:
-            time.sleep(0.1)
-        try:
-            saver.setup()
-        finally:
-            connection.execute("SELECT pg_advisory_unlock(%s)", (_SETUP_LOCK,))
+        if url not in _prepared:
+            # try-lock and poll: a blocked lock would stall CREATE INDEX CONCURRENTLY
+            while not connection.execute(
+                "SELECT pg_try_advisory_lock(%s) AS ok", (_SETUP_LOCK,)
+            ).fetchone()["ok"]:
+                time.sleep(0.1)
+            try:
+                saver.setup()
+            finally:
+                connection.execute("SELECT pg_advisory_unlock(%s)", (_SETUP_LOCK,))
+            _prepared.add(url)
         yield saver
 
 
