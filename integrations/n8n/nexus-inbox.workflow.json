@@ -1,0 +1,1487 @@
+{
+  "id": "nexusInbox000001",
+  "name": "NEXUS inbox intake",
+  "nodes": [
+    {
+      "id": "69c77ad5-e10b-5f12-9471-aa1cdf739fdc",
+      "name": "New message",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "nexus-inbox",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "webhookId": "bd9bda66-b71f-596d-8c03-413d5067ccf1",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "nexusInboxHeader",
+          "name": "NEXUS inbox trigger"
+        }
+      }
+    },
+    {
+      "id": "0f024417-66eb-5b06-b905-6ecde957e6dd",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "81a3e17d-b6db-5810-9b1e-fbccf70df617",
+              "name": "nexusUrl",
+              "value": "http://localhost:8002",
+              "type": "string"
+            },
+            {
+              "id": "94eb34a8-73dd-57f2-b14d-747f473225f6",
+              "name": "businessId",
+              "value": "REPLACE_WITH_BUSINESS_ID",
+              "type": "string"
+            },
+            {
+              "id": "80659329-2839-5a4d-9253-878064c2cf2f",
+              "name": "notifyUrl",
+              "value": "https://example.invalid/replace-with-your-webhook",
+              "type": "string"
+            },
+            {
+              "id": "029dfe08-4799-5786-be1f-9c03bd0a25d2",
+              "name": "maxAttempts",
+              "value": 8,
+              "type": "number"
+            },
+            {
+              "id": "7fd3dfd4-a51f-5a20-a624-d493cb17d636",
+              "name": "maxPolls",
+              "value": 60,
+              "type": "number"
+            },
+            {
+              "id": "bf6fe444-1211-5111-ac8f-f1983aa9404c",
+              "name": "pollSeconds",
+              "value": 5,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "aa219982-ddb4-5fdd-88c1-a6d88387b076",
+      "name": "Check message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The message ID is the idempotency key: NEXUS keeps one item per ID and business.\nconst input = $('New message').first().json.body || {};\nconst field = (name) => String(input[name] || '').trim();\nconst state = { messageId: field('message_id'), subject: field('subject'), attempt: 1, maybeSaved: false };\nif (!state.messageId || !field('text')) {\n  return [{ json: { ...state, next: 'bad', reason: 'The trigger had no message_id or no text. Nothing was sent to NEXUS.' } }];\n}\nstate.body = JSON.stringify({\n  text: field('text'), subject: state.subject, sender: field('sender'),\n  message_id: state.messageId, source_ref: 'n8n',\n});\nreturn [{ json: { ...state, next: 'send' } }];\n"
+      }
+    },
+    {
+      "id": "684905e4-010a-5f17-a83f-2e25951dd00e",
+      "name": "Usable?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "449001c3-d265-524b-923a-9b4a5622afcb",
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "send",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "send"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "a5904efb-0f94-5f9b-9643-53a4f86d932d",
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "bad",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "bad"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "56d9cb9f-8bbc-5026-a6a4-a73d7fda2566",
+      "name": "Sign submit",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// A new timestamp every time: NEXUS refuses the same signed request twice.\nconst settings = $('Settings').first().json;\nconst timestamp = String(Math.floor(Date.now() / 1000));\n\nreturn { json: { ...$json, timestamp, signingString: `${timestamp}.${settings.businessId}.${$json.body}` } };\n"
+      }
+    },
+    {
+      "id": "6d52f05a-0791-5862-a39a-11b6508fcac3",
+      "name": "HMAC submit",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.signingString }}",
+        "dataPropertyName": "signature",
+        "encoding": "hex"
+      },
+      "credentials": {
+        "crypto": {
+          "id": "nexusWebhookKey",
+          "name": "NEXUS webhook key"
+        }
+      }
+    },
+    {
+      "id": "a97178ae-df63-552f-8ef7-b92928b968ae",
+      "name": "Send to NEXUS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.nexusUrl }}/webhook/generic/{{ $('Settings').first().json.businessId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Webhook-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-Webhook-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a45549ab-6c07-5488-9876-62e0f3cab0a8",
+      "name": "Read submit answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        200
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const settings = $('Settings').first().json;\nconst state = $('Sign submit').item.json;\nconst { timestamp, signingString, signature, ...keep } = state;\nconst code = $json.statusCode;\nconst answer = $json.body || {};\nconst out = (next, more = {}) => ({ json: { ...keep, ...more, next } });\n\nif (code === 200 && answer.item_id) {\n  // \"duplicate\" after our own lost answer is still our item; otherwise it is a repeated trigger.\n  if (answer.duplicate && !state.maybeSaved) return out('repeat', { itemId: answer.item_id });\n  return out('accepted', { itemId: answer.item_id, poll: 0, errors: 0 });\n}\n// 409: this exact request was stored before, by another run of the same message.\nif (code === 409) return out('repeat');\n\nconst temporary = !code || code === 408 || code === 429 || code >= 500;\nif (temporary && state.attempt < settings.maxAttempts) {\n  const neverArrived = /ECONNREFUSED|ENOTFOUND/.test(JSON.stringify($json.error || ''));\n  return out('retry', {\n    attempt: state.attempt + 1,\n    maybeSaved: state.maybeSaved || (code !== 429 && !neverArrived),\n    waitSeconds: Math.min(2 ** state.attempt, 60),\n  });\n}\nreturn out('give_up', { reason: temporary\n  ? `NEXUS did not accept the message after ${state.attempt} attempts. Send it again later.`\n  : `NEXUS refused the message (HTTP ${code}). Check the settings and the key.` });\n"
+      }
+    },
+    {
+      "id": "65ea3076-413a-5f5c-bd3f-080d79532fdd",
+      "name": "Submitted?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1760,
+        200
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "9ce0295b-0339-5337-af2d-c1c74ed55e10",
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "accepted",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "accepted"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b4483559-3ae9-5945-89e5-cf1a81e07495",
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "retry",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "retry"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "573f0327-a365-52d6-8da7-0dfdafc93617",
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "repeat",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "repeat"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c5ad311a-8d45-5fd4-aa34-6abea51540e5",
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "give_up",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "give_up"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a863052f-e7de-5e75-a26a-d659b86061e3",
+      "name": "Back off",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        20
+      ],
+      "parameters": {
+        "amount": "={{ $json.waitSeconds }}",
+        "unit": "seconds"
+      },
+      "webhookId": "9e1028a8-ba71-50bc-8c20-69e22ad26639"
+    },
+    {
+      "id": "0bafb70a-dfc8-5cb4-af4d-917ee20cca93",
+      "name": "Repeat: stop here",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        260
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "4ad285db-7664-510f-a018-0d25a0bdedd1",
+      "name": "Sign status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        80
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// A new timestamp every time, as for the submit.\nconst settings = $('Settings').first().json;\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst body = JSON.stringify({ item_id: $json.itemId });\nreturn { json: { ...$json, body, timestamp, signingString: `${timestamp}.${settings.businessId}.${body}` } };\n"
+      }
+    },
+    {
+      "id": "039b859b-5e13-5926-9a72-02a64cf99ea9",
+      "name": "HMAC status",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        80
+      ],
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.signingString }}",
+        "dataPropertyName": "signature",
+        "encoding": "hex"
+      },
+      "credentials": {
+        "crypto": {
+          "id": "nexusWebhookKey",
+          "name": "NEXUS webhook key"
+        }
+      }
+    },
+    {
+      "id": "b61ca3d4-39b6-5c87-977b-2a1fb54cdc6e",
+      "name": "Ask NEXUS for status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        80
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.nexusUrl }}/webhook/generic/{{ $('Settings').first().json.businessId }}/status",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Webhook-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-Webhook-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "782d7704-cee3-5a14-9279-682ea41dc7e8",
+      "name": "Read status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        80
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const settings = $('Settings').first().json;\nconst state = $('Sign status').item.json;\nconst { timestamp, signingString, signature, body, waitSeconds, ...keep } = state;\nconst code = $json.statusCode;\nconst item = $json.body || {};\nconst done = (outcome, more = {}) => ({ json: { ...keep, ...more, next: 'done', outcome } });\n\nif (code !== 200) {\n  const temporary = !code || code === 408 || code === 429 || code >= 500;\n  const errors = state.errors + 1;\n  if (temporary && errors < settings.maxAttempts) {\n    return { json: { ...keep, errors, waitSeconds: Math.min(2 ** errors, 60), next: 'again' } };\n  }\n  return done('unknown', { reason: `NEXUS has the message, but its status could not be read (HTTP ${code || 'none'}).` });\n}\n\nconst facts = {\n  category: item.category, urgency: item.urgency, delivery: item.delivery,\n  reason: item.processing_error || item.route_reason,\n  actions: (item.actions || []).filter((a) => a.status === 'proposed').map((a) => a.tool),\n};\nif (item.status === 'failed') return done('failed', facts);\nif (item.status === 'pending_human') return done(facts.actions.length ? 'approval' : 'needs_person', facts);\nif (['rejected', 'closed'].includes(item.status)) return done('closed', facts);\nif (['auto_handled', 'approved'].includes(item.status) && !['pending', 'sending', null].includes(item.delivery)) {\n  // Answered only when the reply left. Held, failed or unclear replies need a person.\n  return done(item.delivery === 'sent' ? 'answered' : 'needs_person', facts);\n}\nif (state.poll + 1 < settings.maxPolls) {\n  return { json: { ...keep, poll: state.poll + 1, errors: 0, waitSeconds: settings.pollSeconds, next: 'again' } };\n}\nreturn done('unknown', { ...facts, reason: 'Still being processed when n8n stopped waiting. Look in NEXUS.' });\n"
+      }
+    },
+    {
+      "id": "828630d5-904f-59bd-a688-21055ba1c023",
+      "name": "Finished?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2860,
+        80
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "726abc77-6c48-5e78-b03d-40509154d95d",
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "again",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "again"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "dba735b7-7616-55bb-80dc-2ca1953642d9",
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "done",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "done"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "1a97fcad-697c-5956-836a-7362d1c50b04",
+      "name": "Wait, then ask again",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2420,
+        -100
+      ],
+      "parameters": {
+        "amount": "={{ $json.waitSeconds }}",
+        "unit": "seconds"
+      },
+      "webhookId": "ed687529-5b21-5e8f-9fa1-0bec750d135b"
+    },
+    {
+      "id": "e9bb1009-0e5a-5da6-8cd3-ba73f0865193",
+      "name": "Outcome",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        3080,
+        100
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "4438c647-5173-58fc-8dda-43a8e1893bec",
+                    "leftValue": "={{ $json.outcome }}",
+                    "rightValue": "answered",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "answered"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "347c6f5b-5117-5ae7-88cd-ddbc93af9b36",
+                    "leftValue": "={{ $json.outcome }}",
+                    "rightValue": "needs_person",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "needs_person"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "11c7e216-b54a-5871-8ca2-61dfefd73b92",
+                    "leftValue": "={{ $json.outcome }}",
+                    "rightValue": "approval",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "approval"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "2bda36ad-2e70-5a0a-aeee-57f94bdd884a",
+                    "leftValue": "={{ $json.outcome }}",
+                    "rightValue": "failed",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "failed"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "ceb246fc-ba20-5684-b5cf-bdbc65df4d92",
+                    "leftValue": "={{ $json.outcome }}",
+                    "rightValue": "closed",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "closed"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "9a0e162e-34be-5f28-b383-9cb3b0ffb90e",
+                    "leftValue": "={{ $json.outcome }}",
+                    "rightValue": "unknown",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "unknown"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6c138010-f49a-5347-9b53-ee07ed86f1d0",
+      "name": "Answered",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3340,
+        -120
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1a430bca-05da-5d7c-9467-9797ff8ca881",
+              "name": "event",
+              "value": "answered",
+              "type": "string"
+            },
+            {
+              "id": "45cb06ad-6f00-53cd-87e9-db9784570177",
+              "name": "text",
+              "value": "=NEXUS answered: {{ $json.subject || $json.messageId }}",
+              "type": "string"
+            },
+            {
+              "id": "e235efc2-3990-5853-9b3d-8da3daa99521",
+              "name": "message_id",
+              "value": "={{ $json.messageId }}",
+              "type": "string"
+            },
+            {
+              "id": "1c563c96-bbd7-5a0c-8a8c-8e7cfff00954",
+              "name": "item_id",
+              "value": "={{ $json.itemId || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "2c9fe3d8-1a14-5945-a888-7cd67045c804",
+              "name": "subject",
+              "value": "={{ $json.subject }}",
+              "type": "string"
+            },
+            {
+              "id": "d84d2581-a8c7-54fd-9409-a786ac05b447",
+              "name": "category",
+              "value": "={{ $json.category || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "c4f59f30-ea4e-5b05-bf93-5bb16a9c0831",
+              "name": "urgency",
+              "value": "={{ $json.urgency || 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "99029455-4496-5ced-abac-3b1dafeceef8",
+              "name": "reason",
+              "value": "={{ $json.reason || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "35186104-6a84-58e7-a788-8446c0be7b52",
+              "name": "actions",
+              "value": "={{ $json.actions || [] }}",
+              "type": "array"
+            },
+            {
+              "id": "daec548c-92ca-5bda-a3bd-3c796a330cb6",
+              "name": "delivery",
+              "value": "={{ $json.delivery || '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0dcde6b8-d030-5eb0-9b38-d842f10a74b9",
+      "name": "Needs a person",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3340,
+        40
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f5aa6762-e600-5a14-8438-631bcc010c8c",
+              "name": "event",
+              "value": "needs_person",
+              "type": "string"
+            },
+            {
+              "id": "ca7b559e-2ac2-55af-b5bb-c3bdbeab6eef",
+              "name": "text",
+              "value": "=A message needs a person in NEXUS: {{ $json.subject || $json.messageId }}",
+              "type": "string"
+            },
+            {
+              "id": "22c31bd8-f237-5306-9324-e39dfc7b54a1",
+              "name": "message_id",
+              "value": "={{ $json.messageId }}",
+              "type": "string"
+            },
+            {
+              "id": "3beb02ea-3a3e-55b8-a405-4c59e50c76ef",
+              "name": "item_id",
+              "value": "={{ $json.itemId || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "5cc2ab45-9fad-5908-a97e-9ace19ccb5ae",
+              "name": "subject",
+              "value": "={{ $json.subject }}",
+              "type": "string"
+            },
+            {
+              "id": "a456e6d6-d432-53e1-9a4b-302b9f9bd696",
+              "name": "category",
+              "value": "={{ $json.category || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "58a745bc-3d40-5548-8d89-da96979e63c5",
+              "name": "urgency",
+              "value": "={{ $json.urgency || 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "edfd7a57-cd43-581a-8d5d-5fc4b5c3a30f",
+              "name": "reason",
+              "value": "={{ $json.reason || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "1b88de95-ae0b-5b07-a859-ada97847d2ba",
+              "name": "actions",
+              "value": "={{ $json.actions || [] }}",
+              "type": "array"
+            },
+            {
+              "id": "979567e5-b996-5569-9880-0137301cd536",
+              "name": "delivery",
+              "value": "={{ $json.delivery || '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "873f6828-be43-56df-8c2b-9bfd8a4b7f23",
+      "name": "Waiting for approval",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3340,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d9b56ac8-579b-503f-a77d-19f062b142c9",
+              "name": "event",
+              "value": "approval",
+              "type": "string"
+            },
+            {
+              "id": "c3c3da81-d68f-54ee-9530-0db5cbd28e0c",
+              "name": "text",
+              "value": "=An action waits for your approval in NEXUS ({{ $json.actions.join(', ') }}): {{ $json.subject || $json.messageId }}",
+              "type": "string"
+            },
+            {
+              "id": "eb87f327-5f7d-5b3a-94f9-796e57abf747",
+              "name": "message_id",
+              "value": "={{ $json.messageId }}",
+              "type": "string"
+            },
+            {
+              "id": "e5d5456c-fb56-571a-8c9b-958ec83aff83",
+              "name": "item_id",
+              "value": "={{ $json.itemId || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "4dff1466-7285-576a-b9dc-e9f6b2853a34",
+              "name": "subject",
+              "value": "={{ $json.subject }}",
+              "type": "string"
+            },
+            {
+              "id": "32376f40-3b07-5d14-b01a-ae794f1afcfc",
+              "name": "category",
+              "value": "={{ $json.category || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "bf23436c-9d6a-53bc-b038-ba7480221bbe",
+              "name": "urgency",
+              "value": "={{ $json.urgency || 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "b7b5cc83-af6f-5ef2-97db-366b60da947d",
+              "name": "reason",
+              "value": "={{ $json.reason || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "edcf6076-c8e9-5237-b03b-491a8106863f",
+              "name": "actions",
+              "value": "={{ $json.actions || [] }}",
+              "type": "array"
+            },
+            {
+              "id": "c99d89b5-a6af-5b7a-bffe-9647404985b8",
+              "name": "delivery",
+              "value": "={{ $json.delivery || '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "8a4be77f-110f-5bec-a36c-c81c9cfbeafd",
+      "name": "Closed already",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3340,
+        360
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9744b39e-fedb-5a77-bb4a-939a5671713d",
+              "name": "event",
+              "value": "closed",
+              "type": "string"
+            },
+            {
+              "id": "eebaf744-5704-58d3-ab51-07481ba4fc23",
+              "name": "text",
+              "value": "=Already closed in NEXUS: {{ $json.subject || $json.messageId }}",
+              "type": "string"
+            },
+            {
+              "id": "91da55ca-a0ae-5f15-92d9-5f78023a33b8",
+              "name": "message_id",
+              "value": "={{ $json.messageId }}",
+              "type": "string"
+            },
+            {
+              "id": "9b20566d-f4d6-52d1-97c0-f8bdf0250b8a",
+              "name": "item_id",
+              "value": "={{ $json.itemId || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "ef7929cb-b183-57eb-8389-e658c4164409",
+              "name": "subject",
+              "value": "={{ $json.subject }}",
+              "type": "string"
+            },
+            {
+              "id": "7dc70a56-8a5b-5d87-82fa-b0e4c889f192",
+              "name": "category",
+              "value": "={{ $json.category || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "41b134ae-31b6-5bfd-b608-2ae1e4d26acf",
+              "name": "urgency",
+              "value": "={{ $json.urgency || 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "5cd2d213-0311-5239-9ac6-cfd2ccc0ad30",
+              "name": "reason",
+              "value": "={{ $json.reason || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "9e0f873c-5320-5897-ae26-10898a8b0f54",
+              "name": "actions",
+              "value": "={{ $json.actions || [] }}",
+              "type": "array"
+            },
+            {
+              "id": "ecebdb72-d44d-51ae-bde0-1e6cf4cd4869",
+              "name": "delivery",
+              "value": "={{ $json.delivery || '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b47c66c9-3866-5c1f-bb5e-1a33dea96b59",
+      "name": "Problem",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3340,
+        520
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cd521757-745f-544f-9172-6e192eb1cc8f",
+              "name": "event",
+              "value": "problem",
+              "type": "string"
+            },
+            {
+              "id": "b5c3883b-5fdc-5876-bc58-e9d41a49abe5",
+              "name": "text",
+              "value": "=NEXUS intake problem: {{ $json.subject || $json.messageId }}. {{ $json.reason }}",
+              "type": "string"
+            },
+            {
+              "id": "e8e6c07b-08ad-5539-aa13-74dd4505def2",
+              "name": "message_id",
+              "value": "={{ $json.messageId }}",
+              "type": "string"
+            },
+            {
+              "id": "50d9bc45-9b2e-577a-97bf-da67fcf34c03",
+              "name": "item_id",
+              "value": "={{ $json.itemId || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "c51abb10-b7a5-57f0-a377-64c7e01682b1",
+              "name": "subject",
+              "value": "={{ $json.subject }}",
+              "type": "string"
+            },
+            {
+              "id": "301e36a8-e673-5fdb-afd0-53371cafc302",
+              "name": "category",
+              "value": "={{ $json.category || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "1e79f15f-cfb6-51a1-bd7b-a0f9e77ceb53",
+              "name": "urgency",
+              "value": "={{ $json.urgency || 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "bf010c2f-5b50-5009-a89e-f4046aa54dc3",
+              "name": "reason",
+              "value": "={{ $json.reason || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "6a09a717-fd90-5af2-ba1d-beb320e980fc",
+              "name": "actions",
+              "value": "={{ $json.actions || [] }}",
+              "type": "array"
+            },
+            {
+              "id": "e4e35861-51b2-559a-abfa-740509c6aa7e",
+              "name": "delivery",
+              "value": "={{ $json.delivery || '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "3a60d25f-f2d0-523b-a938-22d2f0810bbe",
+      "name": "Notify a person",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3600,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.notifyUrl }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.message_id }}:{{ $json.event }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "12da838b-2193-5ca5-a4a7-a5cf6b71342d",
+      "name": "Notification failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3840,
+        300
+      ],
+      "parameters": {
+        "errorMessage": "The person could not be notified. The message is in NEXUS; see this execution."
+      }
+    }
+  ],
+  "connections": {
+    "New message": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Check message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check message": {
+      "main": [
+        [
+          {
+            "node": "Usable?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Usable?": {
+      "main": [
+        [
+          {
+            "node": "Sign submit",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign submit": {
+      "main": [
+        [
+          {
+            "node": "HMAC submit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HMAC submit": {
+      "main": [
+        [
+          {
+            "node": "Send to NEXUS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to NEXUS": {
+      "main": [
+        [
+          {
+            "node": "Read submit answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read submit answer": {
+      "main": [
+        [
+          {
+            "node": "Submitted?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Back off": {
+      "main": [
+        [
+          {
+            "node": "Sign submit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign status": {
+      "main": [
+        [
+          {
+            "node": "HMAC status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HMAC status": {
+      "main": [
+        [
+          {
+            "node": "Ask NEXUS for status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask NEXUS for status": {
+      "main": [
+        [
+          {
+            "node": "Read status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read status": {
+      "main": [
+        [
+          {
+            "node": "Finished?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait, then ask again": {
+      "main": [
+        [
+          {
+            "node": "Sign status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submitted?": {
+      "main": [
+        [
+          {
+            "node": "Sign status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Back off",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Repeat: stop here",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finished?": {
+      "main": [
+        [
+          {
+            "node": "Wait, then ask again",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Outcome": {
+      "main": [
+        [
+          {
+            "node": "Answered",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Needs a person",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Waiting for approval",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Problem",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Closed already",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answered": {
+      "main": [
+        [
+          {
+            "node": "Notify a person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs a person": {
+      "main": [
+        [
+          {
+            "node": "Notify a person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Waiting for approval": {
+      "main": [
+        [
+          {
+            "node": "Notify a person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Closed already": {
+      "main": [
+        [
+          {
+            "node": "Notify a person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Problem": {
+      "main": [
+        [
+          {
+            "node": "Notify a person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify a person": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Notification failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
