@@ -14,7 +14,7 @@ from src.agents.tools import make_search_kb, web_tools
 from src.config import get_settings
 from src.services.tool_servers import tools_for
 
-GOOD = {"response": "We refund it.", "confidence": 0.9}
+GOOD = {"response": "We refund it.", "confidence": 0.9, "answers_everything": True}
 
 
 def _call(name, args=None, call_id="1"):

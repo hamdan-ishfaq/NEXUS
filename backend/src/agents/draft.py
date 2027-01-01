@@ -113,6 +113,7 @@ def draft_agent(state: AgentState) -> AgentState:
         result = parse_json_response(final_text, "DRAFT")
 
         state["draft_response"]   = result.get("response", "")
+        state["answers_everything"] = result.get("answers_everything") is True
         state["draft_sources"]    = result.get("sources_used", [])
         state["draft_confidence"] = float(result.get("confidence", 0.5))
 

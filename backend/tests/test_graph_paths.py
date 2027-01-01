@@ -79,3 +79,13 @@ def test_an_action_is_never_automatic():
 def test_documents_always_get_research():
     assert after_context({"item_type": "document", "needs_lookup": False, "kb_passages": PASSAGE}) == "research"
     assert after_quality({"verdict": "rewrite", "retry_count": 3}) == "router"
+
+
+def test_a_promise_to_follow_up_is_never_sent_alone(run, monkeypatch):
+    """Found by the evaluation: the quality model called such a reply ready, with 0.90."""
+    monkeypatch.setitem(stub_model.ANSWERS, "DRAFT", {
+        "response": "We do not know if we ship to Brazil. A colleague will reply.", "confidence": 0.9,
+        "answers_everything": False})
+    state, _ = run([READY])
+    assert state["route"] == "human"
+    assert not state["route_reason"].startswith("Would have been automatic")

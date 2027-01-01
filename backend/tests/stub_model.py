@@ -20,7 +20,7 @@ failures: dict[str, list] = {}  # step -> exceptions to raise, one per call
 ANSWERS = {
     "TRIAGE": {"category": "support", "urgency": 2, "confidence": 0.9, "reasoning": "x"},
     "RESEARCH": {"summary": "An order question.", "key_facts": []},
-    "DRAFT": {"response": "Your order ships on Monday.", "confidence": 0.9},
+    "DRAFT": {"response": "Your order ships on Monday.", "confidence": 0.9, "answers_everything": True},
 }
 
 

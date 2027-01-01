@@ -20,7 +20,7 @@ export function decideRoute(state) {
     return ['human', `Quality score ${score.toFixed(2)} below ${AUTO_SCORE_THRESHOLD.toFixed(2)} — queued for human review`]
   }
   if (state.proposed_actions?.length) return ['human', 'An action needs approval — queued for human review']
-  if (state.verdict && state.verdict !== 'ready') {
+  if ((state.verdict && state.verdict !== 'ready') || state.answers_everything === false) {
     return ['human', 'The documents and tools do not settle this — queued for human review']
   }
   if (!AUTO_CATEGORIES.includes(category)) {

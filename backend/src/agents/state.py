@@ -40,6 +40,7 @@ class AgentState(TypedDict):
     draft_response:     Optional[str]
     draft_sources:      Optional[list[str]]
     draft_confidence:   Optional[float]
+    answers_everything: Optional[bool]  # the writer's own word; if not, a person decides
 
     # ── Quality check output ───────────────────────────────────────────────
     quality_score:      Optional[float]

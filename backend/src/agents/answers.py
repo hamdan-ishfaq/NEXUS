@@ -35,6 +35,9 @@ class ResearchAnswer(BaseModel):
 
 class DraftAnswer(BaseModel):
     response: str = Field(description="The full reply, ready to send")
+    answers_everything: bool = Field(description=(
+        "False if the reply leaves any question or request open, says something is not known, or says that "
+        "a colleague will reply, check or follow up"))
     sources_used: list[str] = []
     confidence: float = Field(description="0.0 to 1.0")
 

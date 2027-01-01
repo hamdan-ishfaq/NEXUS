@@ -102,7 +102,7 @@ def run_agent_loop(system_prompt, user_message, tools, answer, max_iterations=4,
                  + " ".join(f"{s.rstrip('.')} (KB-{number})." for s in sentences))
     else:
         reply = "Thank you for your message. Yes, I believe we can arrange that for you."
-    return json.dumps({"response": reply, "confidence": 0.9}), []
+    return json.dumps({"response": reply, "confidence": 0.9, "answers_everything": bool(number)}), []
 
 
 def install():

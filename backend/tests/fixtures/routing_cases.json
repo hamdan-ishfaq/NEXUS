@@ -191,6 +191,32 @@
       },
       "route": "auto",
       "reason": "Quality score 0.95 in category 'billing' — auto-handled"
+    },
+    {
+      "name": "a reply that leaves a question open",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "sales",
+        "quality_score": 0.9,
+        "verdict": "ready",
+        "answers_everything": false
+      },
+      "route": "human",
+      "reason": "The documents and tools do not settle this — queued for human review"
+    },
+    {
+      "name": "a reply that answers everything",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "sales",
+        "quality_score": 0.9,
+        "verdict": "ready",
+        "answers_everything": true
+      },
+      "route": "auto",
+      "reason": "Quality score 0.90 in category 'sales' — auto-handled"
     }
   ]
 }
