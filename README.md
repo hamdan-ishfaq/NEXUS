@@ -179,7 +179,7 @@ nexus/
 ## Setup
 
 ### Prerequisites
-- Python 3.10+
+- Python 3.11.5+
 - Node 20+
 - Docker + Docker Compose
 - Groq API key (free at console.groq.com; limits are per model and day)

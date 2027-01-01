@@ -62,7 +62,7 @@ export default function StartPage() {
       <main className="grid gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] items-start mt-4">
         <div className="lg:sticky lg:top-8">
           <h1>Customers write in all day, and someone has to answer each one correctly.</h1>
-          <p className="mt-4 text-lg">NEXUS reads each message, drafts a reply from your own documents, checks it, and asks a person before anything goes out.</p>
+          <p className="mt-4 text-lg">NEXUS reads each message, looks things up in your documents and systems, and drafts the reply. It asks a person before a reply goes out or a refund is made.</p>
           <TryIt />
         </div>
         <Demo />

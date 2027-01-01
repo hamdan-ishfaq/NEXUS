@@ -2,7 +2,7 @@
 name = "nexus-backend"
 version = "0.1.0"
 description = "NEXUS — Autonomous Inbound Intelligence System"
-requires-python = ">=3.10"
+requires-python = ">=3.11.5"
 
 dependencies = [
     "fastapi>=0.135,<1",
@@ -43,7 +43,8 @@ dependencies = [
     "psycopg2-binary==2.9.11",
     "setuptools>=69.0",
     "structlog==24.2.0",
-    "beautifulsoup4==4.14.3",
+    "beautifulsoup4>=4.14.3,<5",
+    "soupsieve>=4",  # used by beautifulsoup4; older versions have known holes
     # CPU embeddings (src/services/embeddings.py)
     "onnxruntime>=1.22,<2",
     "tokenizers>=0.19",
@@ -69,7 +70,7 @@ packages = ["src"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

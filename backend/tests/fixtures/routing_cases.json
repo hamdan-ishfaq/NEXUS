@@ -149,6 +149,48 @@
       },
       "route": "human",
       "reason": "Document extraction — human review required for accuracy"
+    },
+    {
+      "name": "an action always needs a person",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "billing",
+        "quality_score": 0.95,
+        "verdict": "ready",
+        "proposed_actions": [
+          {
+            "tool": "refund_order"
+          }
+        ]
+      },
+      "route": "human",
+      "reason": "An action needs approval — queued for human review"
+    },
+    {
+      "name": "a good score does not settle an open question",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "billing",
+        "quality_score": 0.95,
+        "verdict": "needs_person"
+      },
+      "route": "human",
+      "reason": "The documents and tools do not settle this — queued for human review"
+    },
+    {
+      "name": "ready without an action",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "billing",
+        "quality_score": 0.95,
+        "verdict": "ready",
+        "proposed_actions": []
+      },
+      "route": "auto",
+      "reason": "Quality score 0.95 in category 'billing' — auto-handled"
     }
   ]
 }

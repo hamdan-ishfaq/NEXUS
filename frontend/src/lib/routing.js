@@ -19,6 +19,10 @@ export function decideRoute(state) {
   if (score < AUTO_SCORE_THRESHOLD) {
     return ['human', `Quality score ${score.toFixed(2)} below ${AUTO_SCORE_THRESHOLD.toFixed(2)} — queued for human review`]
   }
+  if (state.proposed_actions?.length) return ['human', 'An action needs approval — queued for human review']
+  if (state.verdict && state.verdict !== 'ready') {
+    return ['human', 'The documents and tools do not settle this — queued for human review']
+  }
   if (!AUTO_CATEGORIES.includes(category)) {
     return ['human', `Category '${category}' is not auto-handled — queued for human review`]
   }

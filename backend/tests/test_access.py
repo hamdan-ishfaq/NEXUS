@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, iter_route_contexts
 from jose import jwt
 
 from src import jobs
@@ -82,10 +82,10 @@ def _dependency_calls(dependant):
 
 
 def _routes(app):
-    for route in app.routes:
+    for route in iter_route_contexts(app.routes):
         for method in getattr(route, "methods", None) or {"WEBSOCKET"}:
             if method != "HEAD":
-                yield (method, route.path), route
+                yield (method, route.path), route.original_route
 
 
 def test_every_route_is_protected_or_listed_public(client):

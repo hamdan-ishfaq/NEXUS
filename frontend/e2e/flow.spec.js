@@ -13,12 +13,18 @@ test('start page: a sample goes through, sources show, the visitor decides', asy
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Customers write in all day')
   await page.getByRole('button', { name: 'Charged twice' }).click()
   await expect(page.getByRole('heading', { name: 'Decided: ask a person. That is you.' })).toBeVisible()
-  await page.getByRole('button', { name: /refund the second charge/ }).click()
+  await page.getByRole('button', { name: /will refund the second charge/ }).click()
   await expect(page.locator('.source[data-on="true"]')).toContainText('Refund policy')
+  await page.getByRole('checkbox', { name: /Refund \$49.99/ }).check()
+  await page.screenshot({ path: 'test-results/start.png', fullPage: true })
   await page.getByRole('button', { name: 'Approve' }).click()
   await expect(page.getByRole('status')).toContainText('the reply is held')
+  await expect(page.getByRole('status')).toContainText('done, once')
 
+  // A refund waits for a person even when replies may go out alone.
   await page.getByRole('switch', { name: /Allow replies without a person/ }).click()
+  await expect(page.getByRole('heading', { name: 'Decided: ask a person. That is you.' })).toBeVisible()
+  await page.getByRole('button', { name: 'Return a lamp' }).click()
   await expect(page.getByRole('heading', { name: 'Decided: send it without a person' })).toBeVisible()
 
   // Nothing in the documents answers this one, so even then a person is asked.

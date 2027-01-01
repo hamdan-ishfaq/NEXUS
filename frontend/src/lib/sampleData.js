@@ -16,9 +16,11 @@ export const SAMPLES = [
     urgency: 'Soon',
     quality_score: 0.93,
     passages: ['refunds'],
+    lookup: 'Order 4521: brass lamp, delivered. Two charges of $49.99.',
+    proposed_actions: [{ tool: 'refund_order', label: 'Refund $49.99 for order 4521' }],
     sentences: [
       { text: 'Sorry about the double charge on order #4521.', source: null, courtesy: true },
-      { text: 'We refund the second charge to the same card.', source: 'refunds' },
+      { text: 'We will refund the second charge to the same card.', source: 'refunds' },
       { text: 'You should see it within 5 working days.', source: 'refunds' },
     ],
   },

@@ -77,6 +77,7 @@ export default function Demo() {
                 ))}
               </div>
             )}
+            {reached >= 3 && sample.lookup && <p className="enter"><strong>Asked the shop&apos;s order system:</strong> {sample.lookup}</p>}
             {reached >= 4 && <DraftStatements sentences={sample.sentences} lit={lit} onLight={setLit} />}
             {reached >= 5 && (
               <p className={`enter ${backed ? '' : 'problem'}`}>

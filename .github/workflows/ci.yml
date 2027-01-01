@@ -58,7 +58,7 @@ jobs:
       - name: The lock file matches pyproject.toml
         working-directory: backend
         run: |
-          uv pip compile -q pyproject.toml --python-version 3.11 --python-platform linux -o requirements.lock --no-header
+          uv pip compile -q pyproject.toml --python-version 3.11.9 --python-platform linux -o requirements.lock --no-header
           git diff --exit-code requirements.lock
 
       - name: Lint
