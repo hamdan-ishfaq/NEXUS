@@ -74,6 +74,13 @@ class Settings(BaseSettings):
     # One-process demo mode: the API also runs the jobs and the schedule (src/inline.py).
     run_jobs_in_api: bool = False
 
+    # Public demo. OFF by default. While on, anyone can open a throwaway workspace without
+    # registering (src/services/demo.py), and new messages are limited for every workspace,
+    # because strangers then use the model quota.
+    demo_mode: bool = False
+    demo_messages_per_workspace: int = 10   # in 24 hours
+    demo_messages_total: int = 150          # in 24 hours, all workspaces together
+
     # Seconds between sweeps for stuck work. Every sweep costs Redis commands and
     # wakes a database that sleeps when idle, see docs/deployment.md.
     sweep_seconds: int = 30

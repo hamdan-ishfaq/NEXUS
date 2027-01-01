@@ -19,6 +19,11 @@ function stored() {
   }
 }
 
+// The demo opens with these steps done for the visitor.
+export function skipTourSteps(userId, done) {
+  localStorage.setItem(KEY, JSON.stringify({ user: userId, on: true, done }))
+}
+
 export function useTour(userId) {
   // null: never seen. Then it starts by itself.
   const [state, setState] = useState(() => {

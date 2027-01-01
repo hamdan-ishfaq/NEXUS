@@ -32,7 +32,7 @@ test('start page: a sample goes through, sources show, the visitor decides', asy
 test('new workspace: the guided path from a document to its history', async ({ page }) => {
   const name = `E2E Shop ${Date.now()}`
   await page.goto('/')
-  await page.getByRole('link', { name: 'Try it in the app' }).click()
+  await page.getByRole('link', { name: 'Create a workspace' }).click()
   await page.getByLabel('Email').fill(`e2e-${Date.now()}@example.com`)
   await page.getByLabel('Password').fill('browser-test-password')
   await page.getByLabel('Business name').fill(name)
@@ -81,4 +81,16 @@ test('sample data loads with one click and an approval is held while sending is 
   await page.getByRole('button', { name: 'Next reply' }).click()
   await page.getByRole('button', { name: 'Reject' }).click()
   await expect(page.getByRole('heading', { name: 'Rejected' })).toBeVisible()
+})
+
+test('one click opens a private demo with a message being worked on', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Open the demo' }).click()
+  const tour = page.getByRole('complementary', { name: 'Guided tour' })
+  await expect(page.getByRole('heading', { name: 'Your decision' })).toBeVisible()
+  await expect(tour).toContainText('Step 4 of 5')
+  await page.screenshot({ path: 'test-results/demo.png' })
+  await page.getByRole('button', { name: 'Approve' }).click()
+  await expect(page.getByText('Approved, sending is switched off')).toBeVisible()
+  await expect(tour).toContainText('Step 5 of 5')
 })

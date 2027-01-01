@@ -13,6 +13,7 @@ export ALLOWED_ORIGINS="http://127.0.0.1:${E2E_WEB_PORT:-5173}"
 export KB_BASE_PATH="${KB_BASE_PATH:-$PWD/test-results-kb}"
 export CELERY_QUEUE="${CELERY_QUEUE:-nexus-e2e}"
 export GMAIL_USER="" GMAIL_APP_PASSWORD="" SLACK_WEBHOOK_URL="" GROQ_API_KEY=""
+export DEMO_MODE=true
 export AUTO_SEND_ENABLED=false OUTBOUND_SENDING_ENABLED=false
 
 PYTHON="${PYTHON:-python}"

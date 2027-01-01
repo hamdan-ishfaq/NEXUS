@@ -19,8 +19,12 @@ from the providers' pages in January 2027; check them again before relying on th
 
 Cost of this setup: **0 USD a month**.
 
-Anyone who finds the address can register an account and use your Groq quota. Share it
-with care.
+`DEMO_MODE=true` in `render.yaml` adds an "Open the demo" button: each visitor gets a private
+workspace with a sample message, no account needed, and it is deleted after a day. While it is
+on, every workspace may send 10 messages in 24 hours and all of them together 150
+(`DEMO_MESSAGES_PER_WORKSPACE`, `DEMO_MESSAGES_TOTAL`), so strangers cannot use up your Groq
+quota. Set it to `false` for real use; then there are no limits, and anyone who finds the
+address can still register.
 
 ## Steps
 

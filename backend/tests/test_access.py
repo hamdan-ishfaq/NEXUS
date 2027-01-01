@@ -19,6 +19,8 @@ PUBLIC = {
     ("GET", "/health/ready"),   # only "ready" or "not ready" without HEALTH_TOKEN
     ("POST", "/auth/register"),
     ("POST", "/auth/login"),
+    ("GET", "/auth/demo"),
+    ("POST", "/auth/demo"),     # 404 unless DEMO_MODE, see test_demo.py
     ("GET", "/api/share/view/{token}"),
     # API docs, only mounted in development and test
     ("GET", "/docs"),

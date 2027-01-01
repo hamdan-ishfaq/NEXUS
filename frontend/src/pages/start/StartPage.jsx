@@ -1,5 +1,53 @@
+import { useEffect, useState } from 'react'
 import Demo from './Demo'
+import { useAuth } from '../../lib/AuthContext'
 import { ThemeButton } from '../../components/ui'
+
+function TryIt() {
+  const { openDemo } = useAuth()
+  const [demo, setDemo] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let current = true
+    fetch('/auth/demo')
+      .then(res => (res.ok ? res.json() : { enabled: false }))
+      .then(data => { if (current) setDemo(data.enabled === true) })
+      .catch(() => {})
+    return () => { current = false }
+  }, [])
+
+  const open = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      await openDemo()
+    } catch (err) {
+      setError(`Could not open the demo. ${err.message}`)
+      setBusy(false)
+    }
+  }
+
+  if (!demo) {
+    return (
+      <>
+        <p className="mt-6"><a className="btn btn-primary" href="#/signup">Try it in the app</a></p>
+        <p className="small mt-2">Create a free workspace, then load sample data with one click.</p>
+      </>
+    )
+  }
+  return (
+    <>
+      <p className="mt-6 flex flex-wrap items-center gap-4">
+        <button type="button" className="btn btn-primary" onClick={open} disabled={busy}>{busy ? 'Opening the demo...' : 'Open the demo'}</button>
+        <a className="text-link" href="#/signup">Create a workspace</a>
+      </p>
+      <p className="small mt-2">No account needed. You get your own demo shop. It sends no e-mail and is deleted after a day, so don't enter real customer data.</p>
+      {error && <p role="alert" className="problem mt-2">{error}</p>}
+    </>
+  )
+}
 
 export default function StartPage() {
   return (
@@ -15,8 +63,7 @@ export default function StartPage() {
         <div className="lg:sticky lg:top-8">
           <h1>Customers write in all day, and someone has to answer each one correctly.</h1>
           <p className="mt-4 text-lg">NEXUS reads each message, drafts a reply from your own documents, checks it, and asks a person before anything goes out.</p>
-          <p className="mt-6"><a className="btn btn-primary" href="#/signup">Try it in the app</a></p>
-          <p className="small mt-2">Create a free workspace, then load sample data with one click.</p>
+          <TryIt />
         </div>
         <Demo />
       </main>

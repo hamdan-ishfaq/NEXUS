@@ -12,6 +12,7 @@ from sqlalchemy import and_, func, or_, select, update
 from src import jobs, syncdb
 from src.config import get_settings
 from src.db import Item, ItemStatus, Outbox
+from src.services.demo import delete_expired
 from src.services.outbox import UNCLEAR_NOTE
 from src.services.processing import ACTIVE, add_event
 
@@ -78,6 +79,10 @@ def sweep() -> dict:
         jobs.publish(jobs.DELIVER, message_id)
     result = {"failed": len(dead), "items": len(items), "resumes": len(resumes),
               "unclear": unclear, "messages": len(messages)}
+    try:
+        delete_expired()
+    except Exception:
+        logger.exception("[SWEEP] Could not remove expired demo workspaces")
     if any(result.values()):
         logger.info("[SWEEP] %s", result)
     return result
