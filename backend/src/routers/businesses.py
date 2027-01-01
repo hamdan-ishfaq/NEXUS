@@ -7,6 +7,8 @@ GET  /api/businesses/{id}/kb      — list KB docs
 DELETE /api/businesses/{id}/kb/{doc_id} — remove a KB doc
 """
 
+import asyncio
+import hashlib
 import logging
 import uuid
 from datetime import datetime
@@ -17,6 +19,7 @@ from sqlalchemy import select
 
 from src.auth import get_business_access, get_current_user
 from src.db import AsyncSessionLocal, Business, BusinessUser, KBDoc, User, UserRole
+from src.services.kb_service import KB_INDEX_FAILED, add_document, remove_document
 from src.services.safe_fetch import fetch_public_page
 from src.webhook_auth import business_webhook_key
 
@@ -105,45 +108,33 @@ async def get_webhook_secret(business: Business = Depends(get_business_access)):
     return {"secret": key, "algorithm": "HMAC-SHA256"}
 
 
+async def _index_or_refuse(business_id: str, filename: str, title: str, content: str) -> None:
+    """Save and index one document. Turns an indexing failure into a 503 for the caller."""
+    try:
+        await asyncio.to_thread(add_document, business_id, filename, title, content)
+    except Exception:
+        logger.exception("[KB] Indexing failed for %s", filename)
+        raise HTTPException(status_code=503, detail=KB_INDEX_FAILED)
+
+
 @router.post("/{business_id}/kb", response_model=KBDocResponse, status_code=201)
 async def add_kb_doc(body: AddKBDocRequest, business: Business = Depends(get_business_access)):
     business_id = str(business.id)
+    doc_id = uuid.uuid4()
+    filename = f"{doc_id}.txt"
     async with AsyncSessionLocal() as session:
-        import asyncio
-        import os
-        from pathlib import Path
-        from src.services.kb_service import build_index
-
-        doc_id = uuid.uuid4()
-        # Save content to disk
-        raw_dir = Path(os.getenv("KB_BASE_PATH", "/app/data/kb")) / business_id / "raw"
-        raw_dir.mkdir(parents=True, exist_ok=True)
-        filename = f"{doc_id}.txt"
-        (raw_dir / filename).write_text(f"{body.title}\n\n{body.content}")
-
         doc = KBDoc(
             id=doc_id,
-            business_id=uuid.UUID(business_id),
+            business_id=business.id,
             filename=filename,
             source_type=body.doc_type,
             chunk_count=0,
         )
         session.add(doc)
+        # The row is committed only after the document is indexed.
+        await _index_or_refuse(business_id, filename, body.title, body.content)
         await session.commit()
         await session.refresh(doc)
-
-        # Rebuild FAISS index with all raw files for this business
-        all_files = list(raw_dir.glob("*.txt"))
-        docs_for_index = []
-        for f in all_files:
-            text = f.read_text()
-            parts = text.split("\n\n", 1)
-            docs_for_index.append({
-                "title":    parts[0] if len(parts) > 1 else f.stem,
-                "content":  parts[1] if len(parts) > 1 else text,
-                "doc_type": body.doc_type,
-            })
-        await asyncio.get_event_loop().run_in_executor(None, build_index, business_id, docs_for_index)
 
         return KBDocResponse(
             id=str(doc.id),
@@ -162,9 +153,8 @@ class CrawlURLRequest(BaseModel):
 async def crawl_url_to_kb(
     body: CrawlURLRequest, business: Business = Depends(get_business_access)
 ):
-    """Crawl a URL and add its content to the KB."""
+    """Crawl a URL and add its content to the KB. Crawling a URL again replaces its earlier copy."""
     from bs4 import BeautifulSoup as _BS
-    from pathlib import Path
 
     business_id = str(business.id)
 
@@ -181,31 +171,25 @@ async def crawl_url_to_kb(
         logger.exception("[KB] Crawl failed")
         raise HTTPException(status_code=400, detail="Failed to crawl URL")
 
-    # Save to KB
+    # One file per URL, so the same page always maps to the same document
+    filename = f"url-{hashlib.sha256(body.url.strip().encode()).hexdigest()[:32]}.txt"
     async with AsyncSessionLocal() as session:
-        import os
-        doc_id = uuid.uuid4()
-        kb_base = os.getenv("KB_BASE_PATH", "/app/data/kb")
-        raw_dir = Path(kb_base) / business_id / "raw"
-        raw_dir.mkdir(parents=True, exist_ok=True)
-        filename = f"{doc_id}.txt"
-        (raw_dir / filename).write_text(title + "\n\n" + text)
-
-        doc = KBDoc(
-            id=doc_id,
-            business_id=uuid.UUID(business_id),
-            filename=filename,
-            source_type=body.doc_type,
-            chunk_count=0,
-        )
-        session.add(doc)
+        doc = (await session.execute(
+            select(KBDoc).where(KBDoc.business_id == business.id, KBDoc.filename == filename)
+        )).scalar_one_or_none()
+        if doc is None:
+            doc = KBDoc(
+                id=uuid.uuid4(),
+                business_id=business.id,
+                filename=filename,
+                source_type=body.doc_type,
+                chunk_count=0,
+            )
+            session.add(doc)
+        doc.source_type = body.doc_type
+        doc_id = doc.id
+        await _index_or_refuse(business_id, filename, title, text)
         await session.commit()
-
-    # Rebuild index
-    import asyncio
-    from src.services.kb_service import build_index
-    kb_dir = str(Path(os.getenv("KB_BASE_PATH", "/app/data/kb")) / business_id)
-    asyncio.create_task(asyncio.to_thread(build_index, business_id, kb_dir))
 
     return {"id": str(doc_id), "title": title, "url": body.url, "chars": len(text)}
 
@@ -225,5 +209,11 @@ async def delete_kb_doc(doc_id: uuid.UUID, business: Business = Depends(get_busi
         doc = await session.get(KBDoc, doc_id)
         if not doc or doc.business_id != business.id:
             raise HTTPException(status_code=404, detail="Doc not found")
+        # Remove it from the index first, so a failed rebuild keeps the row and the document.
+        try:
+            await asyncio.to_thread(remove_document, str(business.id), doc.filename)
+        except Exception:
+            logger.exception("[KB] Removing %s from the index failed", doc.filename)
+            raise HTTPException(status_code=503, detail=KB_INDEX_FAILED)
         await session.delete(doc)
         await session.commit()

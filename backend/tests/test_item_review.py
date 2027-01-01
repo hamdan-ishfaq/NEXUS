@@ -57,9 +57,6 @@ def migrated_schema():
 @pytest.fixture
 async def app_client(monkeypatch, tmp_path):
     monkeypatch.setenv("KB_BASE_PATH", str(tmp_path))
-    # Approval starts an index build; it is not part of these tests.
-    import src.services.kb_service as kb
-    monkeypatch.setattr(kb, "build_index", lambda *a, **k: None)
 
     await db_mod.init_db(TEST_DB_URL)
     app = FastAPI()
@@ -366,3 +363,56 @@ async def test_two_reviewers_at_once_only_one_wins(app_client):
         else:
             assert row.draft_response == ORIGINAL_DRAFT
         assert row.original_draft_response == ORIGINAL_DRAFT
+
+
+async def test_approved_draft_is_found_by_its_business_and_no_other(app_client):
+    from src.agents.context import _hybrid_search
+
+    client, created = app_client
+    item_id = await _new_item(created)
+    business_id = str(created["business_ids"][-1])
+    await _new_item(created)  # a second business, which must not see the answer
+    other_business_id = str(created["business_ids"][-1])
+
+    r = await client.patch(f"/api/items/{item_id}", json={"action": "approve"})
+
+    assert r.status_code == 200, r.text
+    found = " ".join(p["text"] for p in _hybrid_search("Where is my order?", business_id))
+    assert "ships on Monday" in found
+    assert _hybrid_search("Where is my order?", other_business_id) == []
+
+
+async def test_edited_draft_is_learned_in_its_edited_form(app_client):
+    from src.agents.context import _hybrid_search
+
+    client, created = app_client
+    item_id = await _new_item(created)
+    business_id = str(created["business_ids"][-1])
+
+    r = await client.patch(
+        f"/api/items/{item_id}",
+        json={"action": "edit", "edited_response": "Parcel leaves tomorrow morning"},
+    )
+
+    assert r.status_code == 200, r.text
+    found = " ".join(p["text"] for p in _hybrid_search("Where is my order?", business_id))
+    assert "Parcel leaves tomorrow morning" in found
+    assert "ships on Monday" not in found
+
+
+async def test_approval_is_refused_when_the_answer_cannot_be_indexed(app_client, monkeypatch):
+    from src.services import kb_service
+
+    client, created = app_client
+    item_id = await _new_item(created)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("index broke")
+
+    monkeypatch.setattr(kb_service, "_build_faiss", broken)
+    r = await client.patch(f"/api/items/{item_id}", json={"action": "approve"})
+
+    assert r.status_code == 503
+    assert r.json()["detail"] == kb_service.KB_INDEX_FAILED
+    item = await _load(item_id)
+    assert item.status == db_mod.ItemStatus.PENDING_HUMAN

@@ -6,6 +6,8 @@ GET   /api/items/{id}     — get single item with trace
 PATCH /api/items/{id}     — approve / reject (human review queue)
 """
 
+import asyncio
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
@@ -19,6 +21,9 @@ from src.auth import get_current_user, require_item_access, require_member
 from src.db import AsyncSessionLocal, Item, ItemStatus, ReviewAction, User, get_db
 from src.agents.graph import run_pipeline
 from src.agents.routing import flagged_would_auto
+from src.services.kb_service import KB_INDEX_FAILED, add_document
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/items", tags=["items"])
 
@@ -170,6 +175,23 @@ async def _conflict(session, item_id: uuid.UUID) -> HTTPException:
     return HTTPException(status_code=409, detail=f"Already {status} by {who} at {when}. Nothing was changed.")
 
 
+async def _learn_approved_answer(row: Item) -> None:
+    """Add the approved answer (the edited text, if it was edited) to the business's knowledge base.
+
+    Raises 503 when it cannot be indexed, so the approval is not saved either.
+    """
+    if not (row.draft_response or "").strip():
+        return
+    content = f"Q: {row.original_text[:500]}\nA: {row.draft_response}\n"
+    try:
+        await asyncio.to_thread(
+            add_document, str(row.business_id), f"approved_{row.id}.txt", "Approved answer", content,
+        )
+    except Exception:
+        logger.exception("[AUTOLEARN] Could not index approved item %s", row.id)
+        raise HTTPException(status_code=503, detail=KB_INDEX_FAILED)
+
+
 @router.patch("/{item_id}", response_model=ItemResponse,
               dependencies=[Depends(require_item_access)])
 async def review_item(
@@ -215,24 +237,7 @@ async def review_item(
         row = (await session.execute(stmt)).scalar_one_or_none()
         if row is None:
             raise await _conflict(session, item_id)
-        if body.action == "approve":
-            # Auto-learn: save approved draft to KB
-            try:
-                import os
-                from src.services.kb_service import build_index
-                kb_base = os.getenv("KB_BASE_PATH", "/home/mhamd/nexus/data/kb")
-                kb_dir = os.path.join(kb_base, str(row.business_id))
-                os.makedirs(kb_dir, exist_ok=True)
-                learn_path = os.path.join(kb_dir, f"approved_{row.id}.txt")
-                with open(learn_path, "w") as f:
-                    f.write(f"Q: {row.original_text[:500]}\nA: {row.draft_response}\n")
-                import asyncio
-                import logging
-                loop = asyncio.get_event_loop()
-                loop.run_in_executor(None, build_index, str(row.business_id), kb_dir)
-                logging.getLogger(__name__).info(f"[AUTOLEARN] Saved approved item {row.id} to KB")
-            except Exception as learn_err:
-                import logging
-                logging.getLogger(__name__).error(f"[AUTOLEARN] Failed: {learn_err}")
+        if body.action in ("approve", "edit"):
+            await _learn_approved_answer(row)
         await session.commit()
         return _row_to_response(row)

@@ -3,24 +3,69 @@ KB Service v2 — Hybrid Indexing
 Builds both FAISS (semantic) and BM25 (keyword) indexes simultaneously.
 Context agent uses both for hybrid retrieval with Reciprocal Rank Fusion.
 
+Layout under KB_BASE_PATH, per business:
+  raw/<filename>      source documents, first line is the title
+  faiss_index/        FAISS index (read by the context agent and search_kb tool)
+  bm25_index.pkl      BM25 index (read by the context agent)
+
+The raw files are the source of truth. Every change (add, replace, delete)
+holds a per-business file lock, rebuilds the index from the raw files into a
+staging area, and only then swaps it in. A failed build leaves the old index
+in place and the raw files unchanged.
+
 Chunking strategy:
 - Recursive character splitting with overlap
 - Metadata per chunk: source, page, chunk_index
 """
 from __future__ import annotations
+import fcntl
 import logging
 import os
 import pickle
+import shutil
+import tempfile
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import List, Dict
+from typing import Dict, Iterator, List, Optional
 
 logger = logging.getLogger(__name__)
 
-KB_BASE_PATH = os.getenv("KB_BASE_PATH", "/app/data/kb")
+KB_INDEX_FAILED = (
+    "The document could not be added to the knowledge base, so nothing was saved. "
+    "Try again, or contact support if it keeps failing."
+)
 
 # Chunking config
 CHUNK_SIZE    = 400   # characters per chunk
 CHUNK_OVERLAP = 80    # overlap between chunks
+
+
+def kb_base_path() -> Path:
+    return Path(os.getenv("KB_BASE_PATH", "/app/data/kb"))
+
+
+def _business_dir(business_id: str) -> Path:
+    path = kb_base_path() / business_id
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _raw_dir(business_id: str) -> Path:
+    path = _business_dir(business_id) / "raw"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+@contextmanager
+def _business_lock(business_id: str) -> Iterator[None]:
+    """Exclusive lock per business. flock also works between processes."""
+    with open(_business_dir(business_id) / ".index.lock", "w") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file, fcntl.LOCK_UN)
 
 
 def _chunk_text(text: str, source: str, chunk_size: int = CHUNK_SIZE,
@@ -76,16 +121,51 @@ def _chunk_text(text: str, source: str, chunk_size: int = CHUNK_SIZE,
     return chunks
 
 
-def build_index(business_id: str, docs: List[Dict]) -> None:
-    """
-    Build FAISS + BM25 indexes for a business.
-    docs: list of {title, content, doc_type}
-    """
-    logger.info(f"[KB] Building hybrid index for business {business_id}")
+def _read_raw_documents(business_id: str, skip: Optional[str] = None) -> List[Dict]:
+    """Every saved document of the business as {title, content}, except `skip`."""
+    docs = []
+    for path in sorted(_raw_dir(business_id).glob("*.txt")):
+        if path.name == skip:
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "\n\n" in text:
+            title, content = text.split("\n\n", 1)
+        else:
+            title, content = path.stem, text
+        docs.append({"title": title, "content": content})
+    return docs
 
-    kb_base = Path(KB_BASE_PATH)
-    index_dir = kb_base / business_id / "faiss_index"
-    index_dir.mkdir(parents=True, exist_ok=True)
+
+def _write_file_atomic(path: Path, text: str) -> None:
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as tmp:
+        tmp.write(text)
+    os.replace(tmp_name, path)
+
+
+def _replace_dir(new_dir: Path, target: Path) -> None:
+    """Put new_dir in place of target. The old directory is kept until the swap worked."""
+    old_dir = None
+    if target.exists():
+        old_dir = target.with_name(f".{target.name}.old-{uuid.uuid4().hex}")
+        os.replace(target, old_dir)
+    try:
+        os.replace(new_dir, target)
+    except BaseException:
+        if old_dir is not None:
+            os.replace(old_dir, target)
+        raise
+    if old_dir is not None:
+        shutil.rmtree(old_dir, ignore_errors=True)
+
+
+def _write_index(business_id: str, docs: List[Dict]) -> None:
+    """Build FAISS + BM25 from docs into a staging area, then swap both in.
+    Raises if any step fails; the previous index is then still in place."""
+    logger.info(f"[KB] Building hybrid index for business {business_id}")
+    base = _business_dir(business_id)
+    faiss_target = base / "faiss_index"
+    bm25_target = base / "bm25_index.pkl"
 
     # --- Chunk all documents ---
     all_chunks = []
@@ -99,59 +179,77 @@ def build_index(business_id: str, docs: List[Dict]) -> None:
         logger.info(f"[KB] Chunked '{source}' → {len(chunks)} chunks")
 
     if not all_chunks:
+        # Nothing left to search: remove the old index instead of keeping stale passages.
         logger.warning("[KB] No chunks to index")
+        shutil.rmtree(faiss_target, ignore_errors=True)
+        bm25_target.unlink(missing_ok=True)
         return
 
-    texts = [c["text"] for c in all_chunks]
-
-    # --- Build FAISS semantic index ---
+    staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=base))
     try:
-        from langchain_community.vectorstores import FAISS
-        from langchain_community.embeddings import HuggingFaceEmbeddings
-        from langchain_core.documents import Document
+        _build_faiss(all_chunks, staging / "faiss_index")
+        _build_bm25(all_chunks, staging / "bm25_index.pkl")
+        _replace_dir(staging / "faiss_index", faiss_target)
+        os.replace(staging / "bm25_index.pkl", bm25_target)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
-        embeddings = HuggingFaceEmbeddings(
-            model_name="all-MiniLM-L6-v2",
-            model_kwargs={"device": "cpu"},
+    logger.info(f"[KB] Hybrid index complete for {business_id}: {len(all_chunks)} chunks")
+
+
+def _build_faiss(all_chunks: List[Dict], index_dir: Path) -> None:
+    from langchain_community.vectorstores import FAISS
+    from langchain_community.embeddings import HuggingFaceEmbeddings
+    from langchain_core.documents import Document
+
+    embeddings = HuggingFaceEmbeddings(
+        model_name="all-MiniLM-L6-v2",
+        model_kwargs={"device": "cpu"},
+    )
+    lc_docs = [
+        Document(
+            page_content=c["text"],
+            metadata={"source": c["source"], "page": c["page"],
+                      "chunk_index": c["chunk_index"]},
         )
+        for c in all_chunks
+    ]
+    vs = FAISS.from_documents(lc_docs, embeddings)
+    vs.save_local(str(index_dir))
+    logger.info(f"[KB] FAISS index built: {len(all_chunks)} chunks")
 
-        lc_docs = [
-            Document(
-                page_content=c["text"],
-                metadata={"source": c["source"], "page": c["page"],
-                          "chunk_index": c["chunk_index"]},
-            )
-            for c in all_chunks
-        ]
 
-        vs = FAISS.from_documents(lc_docs, embeddings)
-        vs.save_local(str(index_dir))
-        logger.info(f"[KB] FAISS index built: {len(all_chunks)} chunks")
+def _build_bm25(all_chunks: List[Dict], pickle_path: Path) -> None:
+    from rank_bm25 import BM25Okapi
 
-    except Exception as e:
-        logger.error(f"[KB] FAISS indexing failed: {e}")
-        raise
+    tokenized_corpus = [c["text"].lower().split() for c in all_chunks]
+    bm25_data = {"bm25": BM25Okapi(tokenized_corpus), "corpus": all_chunks}
+    with open(pickle_path, "wb") as f:
+        pickle.dump(bm25_data, f)
+    logger.info(f"[KB] BM25 index built: {len(all_chunks)} documents")
 
-    # --- Build BM25 keyword index ---
-    try:
-        from rank_bm25 import BM25Okapi
 
-        tokenized_corpus = [text.lower().split() for text in texts]
-        bm25 = BM25Okapi(tokenized_corpus)
+def build_index(business_id: str) -> None:
+    """Rebuild the business index from all of its saved documents."""
+    with _business_lock(business_id):
+        _write_index(business_id, _read_raw_documents(business_id))
 
-        bm25_data = {
-            "bm25":   bm25,
-            "corpus": all_chunks,
-        }
 
-        bm25_path = kb_base / business_id / "bm25_index.pkl"
-        with open(bm25_path, "wb") as f:
-            pickle.dump(bm25_data, f)
+def add_document(business_id: str, filename: str, title: str, content: str) -> None:
+    """Save a document under `filename` and index it with the business's other documents.
 
-        logger.info(f"[KB] BM25 index built: {len(texts)} documents")
+    A document saved earlier under the same filename is replaced. Raises if
+    indexing fails; then neither the file nor the index has changed.
+    """
+    with _business_lock(business_id):
+        docs = _read_raw_documents(business_id, skip=filename)
+        docs.append({"title": title, "content": content})
+        _write_index(business_id, docs)
+        _write_file_atomic(_raw_dir(business_id) / filename, f"{title}\n\n{content}")
 
-    except Exception as e:
-        logger.error(f"[KB] BM25 indexing failed (will use FAISS only): {e}")
-        # Non-fatal — FAISS still works alone
 
-    logger.info(f"[KB] Hybrid index complete for {business_id}")
+def remove_document(business_id: str, filename: str) -> None:
+    """Delete a saved document and rebuild the index without it. Raises if indexing fails."""
+    with _business_lock(business_id):
+        _write_index(business_id, _read_raw_documents(business_id, skip=filename))
+        (_raw_dir(business_id) / filename).unlink(missing_ok=True)

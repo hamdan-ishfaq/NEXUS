@@ -6,6 +6,15 @@ const API = ''
 
 const DOC_TYPES = ['faq', 'policy', 'pricing', 'ticket']
 
+async function failureText(res) {
+  try {
+    const body = await res.json()
+    return typeof body.detail === 'string' ? body.detail : ''
+  } catch {
+    return ''
+  }
+}
+
 export default function KBPanel({ businessId }) {
   const [docs, setDocs] = useState([])
   const [title, setTitle] = useState('')
@@ -15,6 +24,7 @@ export default function KBPanel({ businessId }) {
   const [urlInput, setUrlInput] = useState('')
   const [crawling, setCrawling] = useState(false)
   const [status, setStatus] = useState(null)  // null | 'ok' | 'error'
+  const [errorText, setErrorText] = useState('')
 
   const crawlUrl = async () => {
     if (!urlInput.trim() || crawling) return
@@ -32,9 +42,14 @@ export default function KBPanel({ businessId }) {
         setUrlInput('')
         setStatus('ok')
         setTimeout(() => setStatus(null), 3000)
-      } else { setStatus('error') }
-    } catch { setStatus('error') }
-    finally { setCrawling(false) }
+      } else {
+        setErrorText(await failureText(res))
+        setStatus('error')
+      }
+    } catch {
+      setErrorText('')
+      setStatus('error')
+    } finally { setCrawling(false) }
   }
 
   const submit = async () => {
@@ -56,9 +71,11 @@ export default function KBPanel({ businessId }) {
         setStatus('ok')
         setTimeout(() => setStatus(null), 3000)
       } else {
+        setErrorText(await failureText(res))
         setStatus('error')
       }
     } catch {
+      setErrorText('')
       setStatus('error')
     } finally {
       setLoading(false)
@@ -141,7 +158,7 @@ export default function KBPanel({ businessId }) {
               exit={{ opacity: 0 }}
               className={`font-mono text-[9px] text-center tracking-widest ${status === 'ok' ? 'text-green' : 'text-red'}`}
             >
-              {status === 'ok' ? '✓ INDEXED — next pipeline run will use this doc' : '✗ UPLOAD FAILED'}
+              {status === 'ok' ? '✓ INDEXED — next pipeline run will use this doc' : `✗ ${errorText || 'UPLOAD FAILED'}`}
             </motion.p>
           )}
         </AnimatePresence>
