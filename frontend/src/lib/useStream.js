@@ -120,19 +120,29 @@ export function useStream(businessId) {
     })
   }, [])
 
+  // Throws an Error whose message is shown to the reviewer when the save fails.
   const approve = useCallback(async (itemId, action = 'approve', editedResponse = null) => {
     const body = { action, ...(editedResponse ? { edited_response: editedResponse } : {}) }
-    const res = await fetch(`${API}/api/items/${itemId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    if (res.ok) {
-      const updated = await res.json()
-      setItems(prev => prev.map(item =>
-        item.id === itemId ? { ...item, status: updated.status } : item
-      ))
+    let res
+    try {
+      res = await fetch(`${API}/api/items/${itemId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    } catch {
+      throw new Error('Could not reach the server. Your text is still here, try again.')
     }
+    if (!res.ok) {
+      let detail = null
+      try { detail = (await res.json()).detail } catch { /* no JSON body */ }
+      throw new Error(typeof detail === 'string' && detail ? detail : `Could not save (HTTP ${res.status}). Your text is still here.`)
+    }
+    const updated = await res.json()
+    setItems(prev => prev.map(item =>
+      item.id === itemId ? { ...item, status: updated.status, draft_response: updated.draft_response } : item
+    ))
+    return updated
   }, [])
 
   return { items, submit, approve }

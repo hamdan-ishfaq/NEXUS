@@ -130,7 +130,8 @@ class Item(Base):
     extracted_fields = Column(JSON, nullable=True)            # for document mode
 
     # Draft output
-    draft_response  = Column(Text, nullable=True)
+    draft_response  = Column(Text, nullable=True)              # final text (edited if a reviewer changed it)
+    original_draft_response = Column(Text, nullable=True)     # the AI draft, kept for comparison
     draft_sources   = Column(JSON, nullable=True)
 
     # Quality check output

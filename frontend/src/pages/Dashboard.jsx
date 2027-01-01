@@ -307,6 +307,7 @@ export default function Dashboard() {
                     item={item}
                     onApprove={id => approve(id, 'approve')}
                     onReject={id => approve(id, 'reject')}
+                    onSaveEdit={(id, text) => approve(id, 'edit', text)}
                   />
                 ))}
               </AnimatePresence>
