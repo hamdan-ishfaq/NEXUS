@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     # routed to human review and marked "Would have been automatic".
     auto_send_enabled: bool = False
 
+    # Learning from approved answers. OFF by default: it stores the customer's
+    # message in the knowledge base, so its details could show up in a reply to
+    # another customer of the same business.
+    auto_learn_enabled: bool = False
+
     @property
     def origins_list(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]

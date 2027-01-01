@@ -15,7 +15,7 @@ NEXUS connects to a Gmail inbox, polls for new emails, runs each one through a 5
 - **Auto-replies** with a grounded, KB-cited response (quality score ≥ 0.75)
 - **Escalates to human review** with a Slack notification + approve/reject queue
 
-Every response is grounded in your knowledge base, cites specific policies, and references the customer's previous interaction history.
+Drafts are written from your knowledge base, and the writer is asked to cite the policies it uses. The customer's previous interactions are not passed to the writer yet.
 
 ---
 
@@ -24,13 +24,13 @@ Every response is grounded in your knowledge base, cites specific policies, and 
 | Feature | Status |
 |--------|--------|
 | 5-agent LangGraph pipeline | ✅ |
-| Hybrid BM25 + FAISS RAG + Cohere reranking | ✅ |
+| Hybrid BM25 + FAISS RAG (Cohere reranking when `COHERE_API_KEY` is set) | ✅ |
 | Gmail IMAP polling + SMTP auto-reply | ✅ |
-| Conversation memory (sender history) | ✅ |
-| Auto-learning from human approvals | ✅ |
+| Conversation memory (sender history) | Helper written, not yet used by the pipeline |
+| Learning from approved answers (off by default, it stores customer messages) | ✅ |
 | CSAT rating in every auto-reply | ✅ |
 | Slack notifications for human review | ✅ |
-| KB auto-refresh from URL crawling | ✅ |
+| Knowledge base import from URLs (importing a URL again replaces it) | ✅ |
 | Shareable read-only client dashboard | ✅ |
 | Document Intelligence (PDF + risk flags) | ✅ |
 | LangSmith observability | ✅ |
@@ -50,8 +50,8 @@ Inbound Email / Ticket / Document
     └──────┬──────┘
            │
     ┌──────▼──────┐
-    │   CONTEXT   │  BM25 + FAISS hybrid search → Cohere rerank
-    └──────┬──────┘  + sender history injection
+    │   CONTEXT   │  BM25 + FAISS hybrid search → Cohere rerank (if configured)
+    └──────┬──────┘
            │
     ┌──────▼──────┐
     │  RESEARCH   │  lookup_order, web_search, entity extraction
@@ -88,7 +88,7 @@ LLM:          Groq API: llama-3.3-70b-versatile (triage, research, draft agents)
               llama-3.1-8b-instant (quality scoring)
               Phi-3-mini 4-bit local fallback (quality scoring only)
 RAG:          FAISS + BM25 (rank_bm25) + Cohere reranking
-Embeddings:   all-MiniLM-L6-v2 (sentence-transformers, CPU)
+Embeddings:   all-MiniLM-L6-v2 (sentence-transformers, CPU; installed by the `ml` extra)
 Database:     PostgreSQL 15 (Docker)
 Cache:        Redis 7 (Docker)
 Auth:         JWT (python-jose) + bcrypt (passlib 4.0.1)
@@ -110,7 +110,7 @@ nexus/
 │   │   ├── agents/          # LangGraph pipeline
 │   │   │   ├── graph.py     # State machine + router + Slack notify
 │   │   │   ├── triage.py    # Agent 1: bind_tools classifier
-│   │   │   ├── context.py   # Agent 2: hybrid RAG + sender history
+│   │   │   ├── context.py   # Agent 2: hybrid RAG (sender history helper not wired yet)
 │   │   │   ├── research.py  # Agent 3: fact extraction
 │   │   │   ├── draft.py     # Agent 4: KB-grounded writer
 │   │   │   ├── quality.py   # Agent 5: scorer + retry loop
@@ -118,7 +118,7 @@ nexus/
 │   │   │   └── state.py     # AgentState TypedDict
 │   │   ├── routers/         # FastAPI endpoints
 │   │   ├── services/
-│   │   │   ├── kb_service.py      # BM25 + FAISS indexing
+│   │   │   ├── kb_service.py      # BM25 + FAISS indexing from saved KB documents
 │   │   │   ├── gmail_service.py   # IMAP poll + SMTP + whitelist
 │   │   │   └── slack_service.py   # Human review notifications
 │   │   ├── db.py            # SQLAlchemy models
@@ -140,7 +140,7 @@ nexus/
 │           ├── DocumentIntelligence.jsx # PDF risk analysis
 │           └── SharePanel.jsx           # Shareable link gen
 ├── docker-compose.yml
-└── data/kb/                 # FAISS indexes (gitignored)
+└── data/kb/                 # saved KB documents and their indexes (gitignored)
 ```
 
 ---
@@ -175,6 +175,7 @@ GMAIL_USER=your@gmail.com
 GMAIL_APP_PASSWORD=your_app_password    # Google Account → 2FA → App Passwords
 SLACK_WEBHOOK_URL=https://hooks.slack.com/...  # optional
 AUTO_SEND_ENABLED=false                          # true allows automatic replies; off by default
+AUTO_LEARN_ENABLED=false                         # true adds approved answers, with the customer's message, to the knowledge base
 SECRET_KEY=                               # 32+ random characters
 WEBHOOK_SECRET=                           # 32+ random characters
 ENVIRONMENT=development                   # unset means production

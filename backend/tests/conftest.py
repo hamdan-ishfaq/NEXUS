@@ -3,10 +3,12 @@ API tests run against a real PostgreSQL and Redis (DATABASE_URL, REDIS_URL).
 They only add rows with random names; they never drop or truncate anything.
 """
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import uuid
+import zlib
 from pathlib import Path
 
 os.environ.setdefault(
@@ -23,6 +25,7 @@ os.environ["SLACK_WEBHOOK_URL"] = ""
 os.environ["KB_BASE_PATH"] = tempfile.mkdtemp(prefix="nexus-kb-")
 
 import pytest  # noqa: E402
+from langchain_core.embeddings import Embeddings  # noqa: E402
 import redis  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -39,6 +42,36 @@ def client():
 
     with TestClient(app) as test_client:
         yield test_client
+
+
+class FakeEmbeddings(Embeddings):
+    """Stands in for HuggingFaceEmbeddings: hashed word counts, no model download."""
+
+    DIM = 64
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def _vector(self, text):
+        vector = [0.0] * self.DIM
+        for word in re.findall(r"\w+", text.lower()):
+            vector[zlib.crc32(word.encode()) % self.DIM] += 1.0
+        return vector
+
+    def embed_documents(self, texts):
+        return [self._vector(text) for text in texts]
+
+    def embed_query(self, text):
+        return self._vector(text)
+
+
+@pytest.fixture(autouse=True)
+def _stub_embeddings(monkeypatch):
+    """Tests never download the sentence-transformers model, and never call Cohere."""
+    from langchain_community import embeddings
+
+    monkeypatch.setattr(embeddings, "HuggingFaceEmbeddings", FakeEmbeddings)
+    monkeypatch.delenv("COHERE_API_KEY", raising=False)
 
 
 @pytest.fixture(autouse=True)
