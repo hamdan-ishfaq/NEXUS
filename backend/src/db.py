@@ -5,7 +5,7 @@ from typing import AsyncGenerator
 
 from sqlalchemy import (
     Column, String, Text, Enum, TIMESTAMP, ForeignKey,
-    Integer, Float, JSON
+    Integer, Float, JSON, Index, func
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.ext.asyncio import (
@@ -116,6 +116,7 @@ class Item(Base):
     status          = Column(Enum(ItemStatus),   default=ItemStatus.PENDING, nullable=False, index=True)
     original_text   = Column(Text, nullable=False)
     original_file   = Column(String(500), nullable=True)   # path if document upload
+    sender_email    = Column(String(320), nullable=True)   # bare address, lower case
 
     # Triage output
     category        = Column(Enum(ItemCategory), nullable=True)
@@ -150,6 +151,11 @@ class Item(Base):
 
     business = relationship("Business",   back_populates="items")
     traces   = relationship("AgentTrace", back_populates="item",     cascade="all, delete-orphan")
+
+
+# Customer history lookup: one sender within one business, newest first.
+Index("ix_items_business_sender",
+      Item.business_id, func.lower(Item.sender_email), Item.created_at)
 
 
 class AgentTrace(Base):

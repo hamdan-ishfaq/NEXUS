@@ -14,15 +14,23 @@ from __future__ import annotations
 import logging
 import os
 import time
+from email.utils import parseaddr
 from pathlib import Path
 
 import psycopg2
 
 from src.agents.state import AgentState
 
+def sender_address(value: str) -> str:
+    """The bare, lower-case address from a From header, or "" if there is none."""
+    address = parseaddr(value or "")[1].strip().lower()
+    return address if "@" in address else ""
+
+
 def get_sender_history(sender_email: str, business_id: str, limit: int = 5) -> str:
     """Fetch previous items from same sender for conversation memory."""
-    if not sender_email:
+    address = sender_address(sender_email)
+    if not address:
         return ""
     try:
         db_url = os.getenv("DATABASE_URL", "").replace("postgresql+asyncpg://", "postgresql://")
@@ -31,10 +39,10 @@ def get_sender_history(sender_email: str, business_id: str, limit: int = 5) -> s
         cur.execute("""
             SELECT original_text, draft_response, category, quality_score, created_at
             FROM items
-            WHERE sender_email ILIKE %s AND business_id = %s
+            WHERE business_id = %s AND lower(sender_email) = %s
             ORDER BY created_at DESC
             LIMIT %s
-        """, (f"%{sender_email.split('<')[-1].strip('>').strip()}%", business_id, limit))
+        """, (business_id, address, limit))
         rows = cur.fetchall()
         cur.close()
         conn.close()
@@ -42,7 +50,7 @@ def get_sender_history(sender_email: str, business_id: str, limit: int = 5) -> s
             return ""
         history = "=== CUSTOMER HISTORY (previous interactions) ===\n"
         for i, (orig, draft, cat, score, ts) in enumerate(rows, 1):
-            history += f"[{i}] {str(ts)[:10]} | {cat} | quality={score:.0%}\n"
+            history += f"[{i}] {str(ts)[:10]} | {cat} | quality={score or 0:.0%}\n"
             history += f"  Customer: {str(orig)[:150]}...\n"
             history += f"  NEXUS replied: {str(draft)[:200]}...\n\n"
         history += "=== END CUSTOMER HISTORY ===\n"
