@@ -50,6 +50,19 @@ flowchart LR
 - Each model has its own limit at the provider. At the limit the backup model takes over; if that
   one is at its limit too, the step is saved and tried again when the provider says so.
 
+- With a document search server connected ([mcp.md](mcp.md)), research is not skipped, and a
+  search without usable evidence sends the message to a person.
+
+## Traces
+
+Every processing step writes one row to `agent_traces`: its duration, the number of model calls,
+input and output tokens as the provider reports them, the models, and each tool call with its
+duration and whether it failed. Failed and repeated attempts have their own rows. No message
+text, tool arguments or results are stored there. Read them with
+`GET /api/items/{id}/trace` (members of the business only); the dashboard does not show them.
+Tokens of a call the provider refused are not counted, and the time of the local document search
+is part of the `context` step, not listed as a tool.
+
 How agents reach other systems, and who approves what: [mcp.md](mcp.md). How well it works with
 the real models: [evaluation.md](evaluation.md).
 
