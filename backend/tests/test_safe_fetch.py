@@ -29,6 +29,8 @@ def _dns(monkeypatch, table):
             return real(host, port, *args, **kwargs)
         except ValueError:
             pass
+        if host == "localhost":  # the test database may be there too
+            return real(host, port, *args, **kwargs)
         answer = table.get(host)
         if answer is None:
             raise socket.gaierror("unknown")
