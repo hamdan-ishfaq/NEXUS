@@ -6,7 +6,7 @@ No OAuth needed — uses App Password for authentication.
 Features:
 - Poll inbox every 60 seconds for unread emails
 - Run each email through the NEXUS pipeline
-- Auto-reply if quality >= 0.85 and route == auto
+- Auto-reply only if AUTO_SEND_ENABLED is on, route == auto and quality >= 0.85
 - Mark processed emails with a label
 """
 from __future__ import annotations
@@ -20,6 +20,8 @@ from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
+from src.agents.routing import auto_send_enabled
+
 logger = logging.getLogger(__name__)
 
 GMAIL_USER     = os.getenv("GMAIL_USER", "")
@@ -27,6 +29,7 @@ GMAIL_PASSWORD = os.getenv("GMAIL_APP_PASSWORD", "")
 IMAP_HOST      = "imap.gmail.com"
 SMTP_HOST      = "smtp.gmail.com"
 SMTP_PORT      = 587
+GMAIL_AUTO_REPLY_MIN_SCORE = 0.85   # stricter than the router's 0.75
 POLL_LABEL     = "NEXUS_PROCESSED"
 
 
@@ -202,6 +205,21 @@ def send_reply(
 # Main polling function (called by the scheduler)
 # ---------------------------------------------------------------------------
 
+def gmail_send_blocker(route: str, quality_score: float, draft: str, auto_reply: bool) -> str | None:
+    """Return why an automatic Gmail reply must NOT be sent, or None when it may be sent."""
+    if not auto_send_enabled():
+        return "Automatic sending is switched off"
+    if not auto_reply:
+        return "Gmail auto-reply is switched off"
+    if route != "auto":
+        return "Router did not choose automatic handling"
+    if quality_score < GMAIL_AUTO_REPLY_MIN_SCORE:
+        return f"Quality {quality_score:.2f} below Gmail auto-reply limit {GMAIL_AUTO_REPLY_MIN_SCORE:.2f}"
+    if not draft:
+        return "No draft to send"
+    return None
+
+
 def poll_and_process(business_id: str, auto_reply: bool = True):
     """
     Poll Gmail, run pipeline on each new email, optionally auto-reply.
@@ -249,10 +267,31 @@ def poll_and_process(business_id: str, auto_reply: bool = True):
             )
 
             route         = result.get("route", "human")
+            route_reason  = result.get("route_reason") or ""
             quality_score = result.get("quality_score", 0)
             draft         = result.get("draft_response", "")
 
-            # Auto-reply if quality is high enough
+            # Send only when every gate passes. An item that is not sent is never
+            # stored as AUTO_HANDLED.
+            replied = False
+            if route == "auto":
+                blocker = gmail_send_blocker(route, quality_score, draft, auto_reply)
+                if blocker is None:
+                    sender_email = re.search(r'<(.+?)>', em["from"])
+                    to_addr = sender_email.group(1) if sender_email else em["from"]
+
+                    replied = send_reply(
+                        to_email    = to_addr,
+                        subject     = em["subject"],
+                        body        = draft,
+                        in_reply_to = em["message_id"],
+                    )
+                    if not replied:
+                        blocker = "Automatic reply could not be sent"
+                if not replied:
+                    route = "human"
+                    route_reason = f"{blocker} — queued for human review"
+
             # Save to DB using psycopg2 (avoids asyncio event loop conflict)
             try:
                 import psycopg2 as _psycopg2
@@ -278,7 +317,7 @@ def poll_and_process(business_id: str, auto_reply: bool = True):
                     result.get("draft_response", ""),
                     result.get("quality_score", 0.0),
                     result.get("research_summary", ""),
-                    f"gmail:{em['from'][:50]}",
+                    route_reason,
                     _sender_addr,
                     datetime.utcnow()
                 ))
@@ -288,18 +327,6 @@ def poll_and_process(business_id: str, auto_reply: bool = True):
                 logger.info(f"[GMAIL] Saved item {item_id} to DB")
             except Exception as db_err:
                 logger.error(f"[GMAIL] DB save failed: {db_err}")
-
-            replied = False
-            if auto_reply and route == "auto" and quality_score >= 0.85 and draft:
-                sender_email = re.search(r'<(.+?)>', em["from"])
-                to_addr = sender_email.group(1) if sender_email else em["from"]
-
-                replied = send_reply(
-                    to_email    = to_addr,
-                    subject     = em["subject"],
-                    body        = draft,
-                    in_reply_to = em["message_id"],
-                )
 
             # Mark as processed
             mark_as_processed(em["imap_id"])

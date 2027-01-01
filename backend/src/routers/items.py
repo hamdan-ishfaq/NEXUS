@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from src.db import AsyncSessionLocal, Item
 from src.agents.graph import run_pipeline
+from src.agents.routing import flagged_would_auto
 
 router = APIRouter(prefix="/api/items", tags=["items"])
 
@@ -35,7 +36,8 @@ class ItemResponse(BaseModel):
     item_type: str
     original_text: str
     status: str
-    route: Optional[str]
+    route: Optional[str]                 # the stored route reason (human-readable)
+    would_have_been_automatic: bool = False
     category: Optional[str]
     urgency: Optional[int]
     draft_response: Optional[str]
@@ -59,6 +61,7 @@ def _row_to_response(row: Item) -> ItemResponse:
         original_text=row.original_text,
         status=row.status.value if hasattr(row.status, "value") else str(row.status),
         route=row.route_reason,
+        would_have_been_automatic=flagged_would_auto(row.route_reason),
         category=row.category.value if row.category else None,
         urgency=row.urgency,
         draft_response=row.draft_response,
@@ -98,7 +101,7 @@ async def submit_item(body: SubmitItemRequest):
             urgency=result.get("urgency"),
             draft_response=result.get("draft_response"),
             quality_score=result.get("quality_score"),
-            route_reason=route,
+            route_reason=result.get("route_reason"),
         )
         session.add(item)
 

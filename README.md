@@ -66,8 +66,10 @@ Inbound Email / Ticket / Document
     └──────┬──────┘
            │
     ┌──────▼──────┐
-    │   ROUTER    │  quality ≥ 0.75 + known category → AUTO
+    │   ROUTER    │  quality ≥ 0.75 + support/billing/sales → AUTO
     └──────┬──────┘  else → HUMAN + Slack notification
+                    AUTO only when AUTO_SEND_ENABLED=true (default off);
+                    otherwise the item is HUMAN and marked "Would have been automatic"
            │
     ┌──────┴──────┐
     │             │
@@ -172,6 +174,7 @@ WEBHOOK_DEFAULT_BUSINESS_ID=your_business_uuid
 GMAIL_USER=your@gmail.com
 GMAIL_APP_PASSWORD=your_app_password    # Google Account → 2FA → App Passwords
 SLACK_WEBHOOK_URL=https://hooks.slack.com/...  # optional
+AUTO_SEND_ENABLED=false                          # true allows automatic replies; off by default
 SECRET_KEY=your_jwt_secret
 ```
 

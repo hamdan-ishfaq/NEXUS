@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from src.agents.graph import stream_pipeline
+from src.agents.routing import flagged_would_auto
 from src.db import AsyncSessionLocal, Item
 import uuid as _uuid
 
@@ -112,7 +113,7 @@ async def _run_and_stream(
                 urgency=final_state.get("urgency"),
                 draft_response=final_state.get("draft_response"),
                 quality_score=final_state.get("quality_score"),
-                route_reason=route,
+                route_reason=final_state.get("route_reason"),
             )
             session.add(item)
             await session.commit()
@@ -124,6 +125,8 @@ async def _run_and_stream(
     yield _sse("complete", {
         "item_id":       item_id,
         "route":         final_state.get("route"),
+        "route_reason":  final_state.get("route_reason"),
+        "would_have_been_automatic": flagged_would_auto(final_state.get("route_reason")),
         "category":      final_state.get("category"),
         "urgency":       final_state.get("urgency"),
         "quality_score": final_state.get("quality_score"),
