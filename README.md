@@ -16,7 +16,7 @@ The public start page: a worked example with invented data and stored model answ
 
 ![Start page with a sample message, its sources and the decision](docs/images/start.png)
 
-Review: message, draft, the passages from your documents and the decision side by side.
+Review: the draft beside its sources, what was looked up in the order system, and a refund that waits for approval.
 
 ![Review screen](docs/images/review.png)
 
