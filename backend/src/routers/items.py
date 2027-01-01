@@ -21,7 +21,8 @@ from src.auth import get_current_user, require_item_access, require_member
 from src.db import AsyncSessionLocal, Item, ItemStatus, ReviewAction, User, get_db
 from src.agents.graph import run_pipeline
 from src.agents.routing import flagged_would_auto
-from src.services.kb_service import KB_INDEX_FAILED, add_document
+from src.config import get_settings
+from src.services.kb_service import add_document
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,7 @@ class ItemResponse(BaseModel):
     quality_score: Optional[float]
     created_at: datetime
     updated_at: datetime
+    notice: Optional[str] = None         # something the reviewer should know; the action itself succeeded
 
 
 MAX_DRAFT_CHARS = 20000
@@ -175,13 +177,13 @@ async def _conflict(session, item_id: uuid.UUID) -> HTTPException:
     return HTTPException(status_code=409, detail=f"Already {status} by {who} at {when}. Nothing was changed.")
 
 
-async def _learn_approved_answer(row: Item) -> None:
+async def _learn_approved_answer(row: Item) -> Optional[str]:
     """Add the approved answer (the edited text, if it was edited) to the business's knowledge base.
 
-    Raises 503 when it cannot be indexed, so the approval is not saved either.
+    Runs after the approval is saved and never undoes it. Returns a notice when it fails.
     """
-    if not (row.draft_response or "").strip():
-        return
+    if not get_settings().auto_learn_enabled or not (row.draft_response or "").strip():
+        return None
     content = f"Q: {row.original_text[:500]}\nA: {row.draft_response}\n"
     try:
         await asyncio.to_thread(
@@ -189,7 +191,8 @@ async def _learn_approved_answer(row: Item) -> None:
         )
     except Exception:
         logger.exception("[AUTOLEARN] Could not index approved item %s", row.id)
-        raise HTTPException(status_code=503, detail=KB_INDEX_FAILED)
+        return "Approved, but the answer could not be added to the knowledge base."
+    return None
 
 
 @router.patch("/{item_id}", response_model=ItemResponse,
@@ -237,7 +240,8 @@ async def review_item(
         row = (await session.execute(stmt)).scalar_one_or_none()
         if row is None:
             raise await _conflict(session, item_id)
-        if body.action in ("approve", "edit"):
-            await _learn_approved_answer(row)
         await session.commit()
-        return _row_to_response(row)
+    response = _row_to_response(row)
+    if body.action in ("approve", "edit"):
+        response.notice = await _learn_approved_answer(row)
+    return response

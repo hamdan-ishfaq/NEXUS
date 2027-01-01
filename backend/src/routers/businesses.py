@@ -19,7 +19,7 @@ from sqlalchemy import select
 
 from src.auth import get_business_access, get_current_user
 from src.db import AsyncSessionLocal, Business, BusinessUser, KBDoc, User, UserRole
-from src.services.kb_service import KB_INDEX_FAILED, add_document, remove_document
+from src.services.kb_service import KB_INDEX_FAILED, KB_REMOVE_FAILED, add_document, remove_document
 from src.services.safe_fetch import fetch_public_page
 from src.webhook_auth import business_webhook_key
 
@@ -214,6 +214,6 @@ async def delete_kb_doc(doc_id: uuid.UUID, business: Business = Depends(get_busi
             await asyncio.to_thread(remove_document, str(business.id), doc.filename)
         except Exception:
             logger.exception("[KB] Removing %s from the index failed", doc.filename)
-            raise HTTPException(status_code=503, detail=KB_INDEX_FAILED)
+            raise HTTPException(status_code=503, detail=KB_REMOVE_FAILED)
         await session.delete(doc)
         await session.commit()

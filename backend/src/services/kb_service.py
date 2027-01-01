@@ -36,6 +36,8 @@ KB_INDEX_FAILED = (
     "Try again, or contact support if it keeps failing."
 )
 
+KB_REMOVE_FAILED = "The document could not be removed from the knowledge base. Nothing was changed. Try again."
+
 # Chunking config
 CHUNK_SIZE    = 400   # characters per chunk
 CHUNK_OVERLAP = 80    # overlap between chunks

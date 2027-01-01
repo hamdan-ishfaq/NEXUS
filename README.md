@@ -27,7 +27,7 @@ Drafts are written from your knowledge base, and the writer is asked to cite the
 | Hybrid BM25 + FAISS RAG (Cohere reranking when `COHERE_API_KEY` is set) | ✅ |
 | Gmail IMAP polling + SMTP auto-reply | ✅ |
 | Conversation memory (sender history) | Helper written, not yet used by the pipeline |
-| Auto-learning from human approvals (approved and edited drafts) | ✅ |
+| Learning from approved answers (off by default, it stores customer messages) | ✅ |
 | CSAT rating in every auto-reply | ✅ |
 | Slack notifications for human review | ✅ |
 | Knowledge base import from URLs (importing a URL again replaces it) | ✅ |
@@ -175,6 +175,7 @@ GMAIL_USER=your@gmail.com
 GMAIL_APP_PASSWORD=your_app_password    # Google Account → 2FA → App Passwords
 SLACK_WEBHOOK_URL=https://hooks.slack.com/...  # optional
 AUTO_SEND_ENABLED=false                          # true allows automatic replies; off by default
+AUTO_LEARN_ENABLED=false                         # true adds approved answers, with the customer's message, to the knowledge base
 SECRET_KEY=                               # 32+ random characters
 WEBHOOK_SECRET=                           # 32+ random characters
 ENVIRONMENT=development                   # unset means production
