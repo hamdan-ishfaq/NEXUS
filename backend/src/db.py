@@ -267,7 +267,7 @@ class AgentTrace(Base):
 
     id           = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     item_id      = Column(UUID(as_uuid=True), ForeignKey("items.id", ondelete="CASCADE"), nullable=False, index=True)
-    business_id  = Column(UUID(as_uuid=True), ForeignKey("businesses.id"), nullable=False)
+    business_id  = Column(UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False)
     agent_name   = Column(String(50), nullable=False)         # triage / context / research / draft / quality
     status       = Column(String(20), nullable=False)         # running / done / error
     input_data   = Column(JSON, nullable=True)
