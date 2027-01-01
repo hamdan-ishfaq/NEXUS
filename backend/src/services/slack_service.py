@@ -5,6 +5,8 @@ import logging
 import os
 import httpx
 
+from src.config import get_settings
+
 logger = logging.getLogger(__name__)
 
 def notify_human_review(item_id: str, category: str, quality_score: float,
@@ -43,7 +45,7 @@ def notify_human_review(item_id: str, category: str, quality_score: float,
                     {
                         "type": "button",
                         "text": {"type": "plain_text", "text": "Review in NEXUS"},
-                        "url": "http://172.25.20.210:5173",
+                        "url": get_settings().origins_list[0],
                         "style": "primary"
                     }
                 ]
