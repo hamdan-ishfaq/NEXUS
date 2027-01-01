@@ -1,0 +1,154 @@
+{
+  "auto_categories": [
+    "billing",
+    "sales",
+    "support"
+  ],
+  "auto_score_threshold": 0.75,
+  "would_auto_prefix": "Would have been automatic",
+  "cases": [
+    {
+      "name": "good support draft",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "support",
+        "quality_score": 0.9
+      },
+      "route": "auto",
+      "reason": "Quality score 0.90 in category 'support' — auto-handled"
+    },
+    {
+      "name": "billing at the threshold",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "billing",
+        "quality_score": 0.75
+      },
+      "route": "auto",
+      "reason": "Quality score 0.75 in category 'billing' — auto-handled"
+    },
+    {
+      "name": "sales with spaces and capitals",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "  Sales ",
+        "quality_score": 0.9
+      },
+      "route": "auto",
+      "reason": "Quality score 0.90 in category 'sales' — auto-handled"
+    },
+    {
+      "name": "just below the threshold",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "support",
+        "quality_score": 0.74
+      },
+      "route": "human",
+      "reason": "Quality score 0.74 below 0.75 — queued for human review"
+    },
+    {
+      "name": "nothing found in the documents",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "support",
+        "quality_score": 0.3
+      },
+      "route": "human",
+      "reason": "Quality score 0.30 below 0.75 — queued for human review"
+    },
+    {
+      "name": "complaint",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "complaint",
+        "quality_score": 0.86
+      },
+      "route": "human",
+      "reason": "Category 'complaint' is not auto-handled — queued for human review"
+    },
+    {
+      "name": "unknown category",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "unknown",
+        "quality_score": 0.99
+      },
+      "route": "human",
+      "reason": "Category 'unknown' is not auto-handled — queued for human review"
+    },
+    {
+      "name": "score missing",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "support",
+        "quality_score": null
+      },
+      "route": "human",
+      "reason": "Quality score missing — queued for human review"
+    },
+    {
+      "name": "score is a boolean",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "support",
+        "quality_score": true
+      },
+      "route": "human",
+      "reason": "Quality score missing — queued for human review"
+    },
+    {
+      "name": "category missing",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": null,
+        "quality_score": 0.9
+      },
+      "route": "human",
+      "reason": "Category missing — queued for human review"
+    },
+    {
+      "name": "category blank",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "   ",
+        "quality_score": 0.9
+      },
+      "route": "human",
+      "reason": "Category missing — queued for human review"
+    },
+    {
+      "name": "document upload",
+      "state": {
+        "item_type": "document",
+        "research_mode": "email",
+        "category": "support",
+        "quality_score": 1.0
+      },
+      "route": "human",
+      "reason": "Document extraction — human review required for accuracy"
+    },
+    {
+      "name": "document category",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "document",
+        "quality_score": 1.0
+      },
+      "route": "human",
+      "reason": "Document extraction — human review required for accuracy"
+    }
+  ]
+}

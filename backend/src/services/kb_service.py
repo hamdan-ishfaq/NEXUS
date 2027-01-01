@@ -127,6 +127,16 @@ def _chunk_text(text: str, source: str, chunk_size: int = CHUNK_SIZE,
     return chunks
 
 
+def document_title(business_id: str, filename: str) -> str:
+    """The title a document was saved with, or its file name when there is no saved copy."""
+    path = kb_base_path() / business_id / "raw" / filename
+    try:
+        with path.open(encoding="utf-8") as handle:
+            return handle.readline().strip() or filename
+    except OSError:
+        return filename
+
+
 def _read_raw_documents(business_id: str, skip: Optional[str] = None) -> List[Dict]:
     """Every saved document of the business as {title, content}, except `skip`."""
     docs = []

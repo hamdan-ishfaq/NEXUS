@@ -57,3 +57,7 @@ coverage.xml
 # Local scratch
 .venv-*/
 .models/
+# Browser tests
+frontend/test-results/
+frontend/test-results-kb/
+frontend/playwright-report/

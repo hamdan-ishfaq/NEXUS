@@ -5,21 +5,19 @@ const AuthContext = createContext(null)
 
 const API = ''
 
-export function AuthProvider({ children }) {
-  const [user, setUser]   = useState(null)
-  const [loading, setLoading] = useState(true)
+function storedUser() {
+  if (!localStorage.getItem('nexus_token')) return null
+  try {
+    return JSON.parse(localStorage.getItem('nexus_user'))
+  } catch {
+    return null
+  }
+}
 
-  // On mount — restore session from localStorage
-  useEffect(() => {
-    const token      = localStorage.getItem('nexus_token')
-    const stored     = localStorage.getItem('nexus_user')
-    if (token && stored) {
-      try {
-        setUser(JSON.parse(stored))
-      } catch {}
-    }
-    setLoading(false)
-  }, [])
+export function AuthProvider({ children }) {
+  // Restore the session from localStorage before the first render.
+  const [user, setUser] = useState(storedUser)
+  const loading = false
 
   // apiFetch sends this when the server rejects the token (401)
   useEffect(() => {

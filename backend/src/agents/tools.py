@@ -13,10 +13,10 @@ from langchain_core.tools import tool
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Tool 1 — KB Search (semantic, called by triage + draft + context)
+# KB search. Not a tool itself: a model must never choose whose documents it reads,
+# so agents get make_search_kb(business_id) below.
 # ---------------------------------------------------------------------------
 
-@tool
 def search_kb(query: str, business_id: str) -> str:
     """
     Search the business knowledge base for relevant passages.
@@ -277,16 +277,6 @@ def analyze_sentiment(text: str) -> str:
 # Exports
 # ---------------------------------------------------------------------------
 
-ALL_TOOLS = [search_kb, web_search, lookup_order, extract_entities,
-             classify_urgency, analyze_sentiment]
-
-TRIAGE_TOOLS  = [extract_entities, classify_urgency, analyze_sentiment, search_kb]
-CONTEXT_TOOLS = [search_kb]
-RESEARCH_TOOLS = [extract_entities, lookup_order, web_search]
-DRAFT_TOOLS   = [search_kb, lookup_order]
-QUALITY_TOOLS = []  # Quality uses pure LLM judgment, no tools needed
-
-
 def make_search_kb(business_id: str):
     """
     Returns a search_kb tool with business_id baked in.
@@ -298,6 +288,6 @@ def make_search_kb(business_id: str):
     def search_kb_for_business(query: str) -> str:
         """Search the business knowledge base for relevant policies, FAQs, or product info.
         Use when you need to find information to answer the customer's question."""
-        return search_kb.invoke({"query": query, "business_id": business_id})
+        return search_kb(query, business_id)
 
     return search_kb_for_business

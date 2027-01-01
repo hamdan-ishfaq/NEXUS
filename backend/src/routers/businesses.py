@@ -20,7 +20,7 @@ from sqlalchemy import select
 from src.auth import get_business_access, get_current_user
 from src.db import AsyncSessionLocal, Business, BusinessUser, KBDoc, User, UserRole
 from src.services.kb_service import (
-    KB_INDEX_FAILED, KB_REMOVE_FAILED, add_document, document_text, remove_document,
+    KB_INDEX_FAILED, KB_REMOVE_FAILED, add_document, document_text, document_title, remove_document,
 )
 from src.services.safe_fetch import fetch_public_page
 from src.webhook_auth import business_webhook_key
@@ -204,7 +204,11 @@ async def list_kb_docs(business: Business = Depends(get_business_access)):
             select(KBDoc).where(KBDoc.business_id == business.id)
             .order_by(KBDoc.created_at.desc())
         )).scalars().all()
-        return [KBDocResponse(id=str(r.id), title=r.filename, doc_type=r.source_type, created_at=r.created_at) for r in rows]
+        return [
+            KBDocResponse(id=str(r.id), title=document_title(str(business.id), r.filename),
+                          doc_type=r.source_type, created_at=r.created_at)
+            for r in rows
+        ]
 
 
 @router.delete("/{business_id}/kb/{doc_id}", status_code=204)

@@ -1,10 +1,9 @@
-import { useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-
+import { useCallback, useEffect, useState } from 'react'
 import { apiFetch } from '../lib/api'
-const API = ''
+import { SAMPLE_DOCS } from '../lib/sampleData'
+import { ErrorState, Loading } from './ui'
 
-const DOC_TYPES = ['faq', 'policy', 'pricing', 'ticket']
+const DOC_TYPES = [['faq', 'Questions and answers'], ['policy', 'Policy'], ['pricing', 'Pricing'], ['ticket', 'Past ticket']]
 
 async function failureText(res) {
   try {
@@ -15,167 +14,120 @@ async function failureText(res) {
   }
 }
 
-export default function KBPanel({ businessId }) {
-  const [docs, setDocs] = useState([])
+export default function KBPanel({ businessId, onAdded }) {
+  const [docs, setDocs] = useState(null)
+  const [listError, setListError] = useState(false)
   const [title, setTitle] = useState('')
   const [content, setContent] = useState('')
   const [docType, setDocType] = useState('faq')
-  const [loading, setLoading] = useState(false)
+  const [busy, setBusy] = useState('') // '' | 'text' | 'url'
   const [urlInput, setUrlInput] = useState('')
-  const [crawling, setCrawling] = useState(false)
-  const [status, setStatus] = useState(null)  // null | 'ok' | 'error'
-  const [errorText, setErrorText] = useState('')
+  const [result, setResult] = useState(null) // { ok, text }
 
-  const crawlUrl = async () => {
-    if (!urlInput.trim() || crawling) return
-    setCrawling(true)
-    setStatus(null)
+  const load = useCallback(async () => {
     try {
-      const res = await apiFetch(`${API}/api/businesses/${businessId}/kb/crawl`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: urlInput.trim(), doc_type: docType }),
-      })
+      const res = await apiFetch(`/api/businesses/${businessId}/kb`)
+      if (!res.ok) throw new Error()
+      setDocs(await res.json())
+      setListError(false)
+    } catch {
+      setListError(true)
+    }
+  }, [businessId])
+
+  useEffect(() => { load() }, [load])
+
+  const add = async (kind, path, body, done) => {
+    setBusy(kind)
+    setResult(null)
+    try {
+      const res = await apiFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       if (res.ok) {
-        const doc = await res.json()
-        setDocs(prev => [{ id: doc.id, title: doc.title, doc_type: docType }, ...prev])
-        setUrlInput('')
-        setStatus('ok')
-        setTimeout(() => setStatus(null), 3000)
+        done()
+        setResult({ ok: true, text: 'Added. The next message can use it.' })
+        onAdded?.()
+        await load()
       } else {
-        setErrorText(await failureText(res))
-        setStatus('error')
+        setResult({ ok: false, text: (await failureText(res)) || 'The document was not added. Try again.' })
       }
     } catch {
-      setErrorText('')
-      setStatus('error')
-    } finally { setCrawling(false) }
-  }
-
-  const submit = async () => {
-    if (!title.trim() || !content.trim() || loading) return
-    setLoading(true)
-    setStatus(null)
-
-    try {
-      const res = await apiFetch(`${API}/api/businesses/${businessId}/kb`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: title.trim(), content: content.trim(), doc_type: docType }),
-      })
-      if (res.ok) {
-        const doc = await res.json()
-        setDocs(prev => [doc, ...prev])
-        setTitle('')
-        setContent('')
-        setStatus('ok')
-        setTimeout(() => setStatus(null), 3000)
-      } else {
-        setErrorText(await failureText(res))
-        setStatus('error')
-      }
-    } catch {
-      setErrorText('')
-      setStatus('error')
+      setResult({ ok: false, text: 'Could not reach the server. Your text is still here, try again.' })
     } finally {
-      setLoading(false)
+      setBusy('')
     }
   }
 
-  return (
-    <div className="rounded-xl border border-b1 bg-s1/80 backdrop-blur-sm overflow-hidden">
-      <div className="px-5 py-4 border-b border-b1 flex items-center justify-between">
-        <p className="font-mono text-[9px] tracking-widest text-muted uppercase">Knowledge Base</p>
-        <span className="font-mono text-[9px] text-muted2">{docs.length} docs</span>
-      </div>
+  const submit = event => {
+    event.preventDefault()
+    add('text', `/api/businesses/${businessId}/kb`, { title: title.trim(), content: content.trim(), doc_type: docType },
+      () => { setTitle(''); setContent('') })
+  }
 
-      <div className="p-5 space-y-3">
-        {/* Doc type */}
-        <div className="flex gap-1">
-          {DOC_TYPES.map(t => (
-            <button
-              key={t}
-              onClick={() => setDocType(t)}
-              className={`flex-1 py-1 rounded font-mono text-[8px] tracking-widest border transition-all duration-200 ${
-                docType === t
-                  ? 'border-teal/40 bg-teal/8 text-teal'
-                  : 'border-b2 text-muted hover:text-muted2'
-              }`}
-            >
-              {t.toUpperCase()}
-            </button>
+  const crawl = event => {
+    event.preventDefault()
+    add('url', `/api/businesses/${businessId}/kb/crawl`, { url: urlInput.trim(), doc_type: docType }, () => setUrlInput(''))
+  }
+
+  const fill = () => {
+    const doc = SAMPLE_DOCS[0]
+    setTitle(doc.title)
+    setContent(doc.content)
+    setDocType(doc.doc_type)
+  }
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-2 items-start">
+      <section className="panel space-y-4" aria-labelledby="add-doc">
+        <h2 id="add-doc">Add a document</h2>
+        <div className="choice" role="group" aria-label="Kind of document">
+          {DOC_TYPES.map(([key, name]) => (
+            <button key={key} type="button" aria-pressed={docType === key} onClick={() => setDocType(key)}>{name}</button>
           ))}
         </div>
-
-        {/* Title */}
-        <input
-          value={title}
-          onChange={e => setTitle(e.target.value)}
-          placeholder="Document title..."
-          className="w-full bg-s2 border border-b1 rounded-lg px-3 py-2 text-xs text-text placeholder-muted focus:outline-none focus:border-teal/40 transition-colors font-mono"
-        />
-
-        {/* Content */}
-        <textarea
-          value={content}
-          onChange={e => setContent(e.target.value)}
-          placeholder="Paste document content — FAQ, policy, pricing, past ticket resolution..."
-          className="w-full h-28 bg-s2 border border-b1 rounded-lg p-3 text-xs text-text placeholder-muted resize-none focus:outline-none focus:border-teal/40 transition-colors font-sans leading-relaxed"
-        />
-
-        {/* URL Crawl */}
-        <div className="flex gap-2">
-          <input
-            value={urlInput}
-            onChange={e => setUrlInput(e.target.value)}
-            placeholder="https://... crawl a URL into KB"
-            className="flex-1 bg-s2 border border-b1 rounded-lg px-3 py-2 text-xs text-text placeholder-muted focus:outline-none focus:border-cyan/40 transition-colors font-mono"
-          />
-          <button
-            onClick={crawlUrl}
-            disabled={!urlInput.trim() || crawling}
-            className="px-3 py-2 rounded-lg border border-cyan/30 bg-cyan/5 text-cyan font-mono text-[8px] tracking-widest hover:bg-cyan/10 disabled:opacity-30 transition-all"
-          >
-            {crawling ? '...' : 'CRAWL'}
-          </button>
-        </div>
-
-        {/* Submit */}
-        <button
-          onClick={submit}
-          disabled={!title.trim() || !content.trim() || loading}
-          className="w-full py-2 rounded-lg border border-teal/30 bg-teal/5 text-teal font-mono text-[9px] tracking-widest hover:bg-teal/10 hover:border-teal/50 disabled:opacity-30 disabled:cursor-not-allowed transition-all duration-200"
-        >
-          {loading ? 'INDEXING...' : 'ADD TO KB  ↵'}
-        </button>
-
-        {/* Status feedback */}
-        <AnimatePresence>
-          {status && (
-            <motion.p
-              initial={{ opacity: 0, y: -4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              className={`font-mono text-[9px] text-center tracking-widest ${status === 'ok' ? 'text-green' : 'text-red'}`}
-            >
-              {status === 'ok' ? '✓ INDEXED — next pipeline run will use this doc' : `✗ ${errorText || 'UPLOAD FAILED'}`}
-            </motion.p>
-          )}
-        </AnimatePresence>
-
-        {/* Doc list */}
-        {docs.length > 0 && (
-          <div className="space-y-1 pt-1">
-            {docs.map(doc => (
-              <div key={doc.id} className="flex items-center gap-2 py-1.5 px-2 rounded bg-s2 border border-b1">
-                <div className="w-1 h-1 rounded-full bg-teal shrink-0" />
-                <span className="font-mono text-[9px] text-text flex-1 truncate">{doc.title}</span>
-                <span className="font-mono text-[8px] text-muted">{doc.doc_type}</span>
-              </div>
-            ))}
+        <form onSubmit={submit} className="space-y-3">
+          <div>
+            <label className="label" htmlFor="doc-title">Title</label>
+            <input id="doc-title" className="field" value={title} onChange={e => setTitle(e.target.value)} />
           </div>
-        )}
-      </div>
+          <div>
+            <label className="label" htmlFor="doc-content">Text</label>
+            <textarea id="doc-content" className="field" rows={6} value={content} onChange={e => setContent(e.target.value)} />
+          </div>
+          <div className="flex flex-wrap items-center gap-4">
+            <button type="submit" className="btn btn-primary" data-tour="add-doc" disabled={!title.trim() || !content.trim() || Boolean(busy)}>
+              {busy === 'text' ? 'Adding...' : 'Add to knowledge base'}
+            </button>
+            <button type="button" className="text-link" onClick={fill}>Fill in a sample</button>
+          </div>
+        </form>
+        <form onSubmit={crawl}>
+          <label className="label" htmlFor="doc-url">Or import a web page</label>
+          <div className="flex flex-wrap gap-2">
+            <input id="doc-url" className="field flex-1 min-w-48" style={{ width: 'auto' }} type="url" placeholder="https://" value={urlInput} onChange={e => setUrlInput(e.target.value)} />
+            <button type="submit" className="btn btn-secondary" disabled={!urlInput.trim() || Boolean(busy)}>
+              {busy === 'url' ? 'Importing...' : 'Import page'}
+            </button>
+          </div>
+        </form>
+        {result && <p role={result.ok ? 'status' : 'alert'} className={result.ok ? 'good' : 'problem'}>{result.text}</p>}
+      </section>
+
+      <section className="panel" aria-labelledby="doc-list">
+        <h2 id="doc-list">Your documents{docs ? ` (${docs.length})` : ''}</h2>
+        {listError ? <ErrorState onRetry={load}>Could not load the documents.</ErrorState>
+          : !docs ? <Loading what="documents" />
+            : docs.length === 0 ? <p className="mt-2">None yet. Replies are only as good as what is in here: add your policies and common answers.</p>
+              : (
+                <ul className="rows mt-2">
+                  {docs.map(doc => (
+                    <li key={doc.id} className="flex items-center justify-between gap-3 py-3">
+                      <span className="min-w-0 break-words font-semibold">{doc.title}</span>
+                      <span className="pill">{DOC_TYPES.find(t => t[0] === doc.doc_type)?.[1] || doc.doc_type}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+      </section>
     </div>
   )
 }

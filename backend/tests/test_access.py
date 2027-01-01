@@ -58,6 +58,7 @@ CROSS = {
     ("GET", "/api/share/{business_id}/list"): {},
     ("DELETE", "/api/share/revoke/{token}"): {},
     ("POST", "/webhook/test/{business_id}"): {},
+    ("GET", "/api/gmail/linked/{business_id}"): {},
     ("GET", "/api/gmail/status"): {},
     ("POST", "/api/gmail/connect"): {},
     ("POST", "/api/gmail/poll"): {"json": {"business_id": "{biz}"}},
