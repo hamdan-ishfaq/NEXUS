@@ -16,24 +16,20 @@ def test_sender_address_is_the_real_address_in_lower_case():
 
 
 @pytest.fixture
-def poll(monkeypatch):
-    """Run the real Gmail poll and save, with the mailbox and the pipeline stubbed."""
+def poll(monkeypatch, queue, model):
+    """Run the real Gmail poll, save and processing, with the mailbox and model stubbed."""
     marked = []
 
     def run(business_id, sender, body):
-        monkeypatch.setattr(gmail_service, "ALLOWED_SENDERS", ["example.test"])
+        monkeypatch.setattr(gmail_service, "ALLOWED_SENDERS", [sender_address(sender)])
         monkeypatch.setattr(gmail_service, "fetch_unread_emails", lambda max_count=5: [{
             "from": sender, "subject": "Order", "body": body,
-            "imap_id": "1", "message_id": "<1@example.test>", "to": "", "date": "",
+            "imap_id": "1", "message_id": f"<{uuid.uuid4()}@example.test>", "to": "", "date": "",
         }])
         monkeypatch.setattr(gmail_service, "mark_as_processed", marked.append)
-        monkeypatch.setattr(gmail_service, "send_reply", lambda **_: False)
-        monkeypatch.setattr("src.agents.graph.run_pipeline", lambda **_: {
-            "route": "human", "category": "support", "draft_response": f"Re: {body}",
-            "quality_score": 0.5,
-        })
         result = gmail_service.poll_and_process(business_id)
         assert result["processed"] == 1
+        assert queue.run() == ["done"]
         return result["results"][0]["item_id"]
 
     return run

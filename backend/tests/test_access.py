@@ -1,5 +1,6 @@
 """Every route needs a login and membership, unless it is listed as public."""
 import io
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -8,6 +9,7 @@ import pytest
 from fastapi.routing import APIRoute
 from jose import jwt
 
+from src import jobs
 from src.auth import get_current_user
 
 # Public on purpose. Webhooks must also appear in SIGNED with their check.
@@ -38,6 +40,9 @@ CROSS = {
     ("POST", "/api/items"): {"json": {"business_id": "{biz}", "original_text": "x"}},
     ("GET", "/api/items/{item_id}"): {},
     ("PATCH", "/api/items/{item_id}"): {"json": {"action": "approve"}},
+    ("POST", "/api/items/{item_id}/retry"): {},
+    ("POST", "/api/items/{item_id}/delivery"): {"json": {"action": "send"}},
+    ("GET", "/api/stream/{item_id}"): {},
     ("GET", "/api/businesses/{business_id}"): {},
     ("GET", "/api/businesses/{business_id}/webhook-secret"): {},
     ("GET", "/api/businesses/{business_id}/kb"): {},
@@ -129,13 +134,9 @@ def test_anonymous_and_bad_tokens_get_401(client, key):
 
 
 @pytest.fixture
-def seeded(client, tenants, monkeypatch):
+def seeded(client, tenants, monkeypatch, queue, model):
     """Business B with one pending item, one KB document and one share link."""
     a, b = tenants
-    monkeypatch.setattr(
-        "src.routers.items.run_pipeline",
-        lambda **_: {"route": "human", "category": "billing", "draft_response": "Draft"},
-    )
     monkeypatch.setattr("src.services.kb_service.build_index", lambda *_: None)
     item = client.post("/api/items", headers=b.headers, json={
         "business_id": b.business_id, "original_text": "Private text of B",
@@ -144,6 +145,7 @@ def seeded(client, tenants, monkeypatch):
                       json={"title": "Refunds", "content": "B only"})
     share = client.post(f"/api/share/{b.business_id}", headers=b.headers, json={})
     assert (item.status_code, doc.status_code, share.status_code) == (201, 201, 201)
+    assert queue.run() == ["done"]
     ids = {"biz": b.business_id, "item": item.json()["id"],
            "doc": doc.json()["id"], "share": share.json()["token"]}
     return a, b, ids
@@ -197,10 +199,18 @@ def test_new_business_belongs_to_its_creator(client, tenants):
     assert client.get(path, headers=b.headers).status_code == 404
 
 
-def test_stream_works_for_owner_with_header(client, tenants, monkeypatch):
+def _work_in_background(monkeypatch, queue):
+    """A worker that picks the job up while the stream is being read."""
+    def publish(task, object_id, countdown=0):
+        queue.publish(task, object_id)
+        threading.Thread(target=queue.run).start()
+
+    monkeypatch.setattr(jobs, "publish", publish)
+
+
+def test_stream_works_for_owner_with_header(client, tenants, monkeypatch, queue, model):
     a, _ = tenants
-    monkeypatch.setattr("src.routers.stream.stream_pipeline",
-                        lambda *_: iter([("router", {"route": "human"})]))
+    _work_in_background(monkeypatch, queue)
     response = client.post("/api/stream/process", headers=a.headers,
                            json={"business_id": a.business_id, "original_text": "hello"})
     assert response.status_code == 200
@@ -209,13 +219,14 @@ def test_stream_works_for_owner_with_header(client, tenants, monkeypatch):
                           params={"business_id": a.business_id}).json()) == 1
 
 
-def test_stream_error_hides_internal_details(client, tenants, monkeypatch):
+def test_stream_error_hides_internal_details(client, tenants, monkeypatch, queue, model):
     a, _ = tenants
+    _work_in_background(monkeypatch, queue)
 
     def boom(*_):
         raise RuntimeError("secret-internal-detail")
 
-    monkeypatch.setattr("src.routers.stream.stream_pipeline", boom)
+    monkeypatch.setattr("src.services.processing.build_graph", boom)
     response = client.post("/api/stream/process", headers=a.headers,
                            json={"business_id": a.business_id, "original_text": "hello"})
     assert "Processing failed" in response.text
@@ -256,10 +267,6 @@ def test_generic_webhook_signature_and_replay(client, tenants, monkeypatch):
 
     a, b = tenants
 
-    async def no_pipeline(**_):
-        return None
-
-    monkeypatch.setattr("src.routers.webhook._persist_and_run", no_pipeline)
     key = client.get(f"/api/businesses/{a.business_id}/webhook-secret",
                      headers=a.headers).json()["secret"]
     body = f'{{"text": "hi {uuid.uuid4()}"}}'.encode()
@@ -281,6 +288,12 @@ def test_generic_webhook_signature_and_replay(client, tenants, monkeypatch):
     assert post(a.business_id, now, good) == 409
 
 
+def _texts(client, tenant):
+    items = client.get("/api/items", headers=tenant.headers,
+                       params={"business_id": tenant.business_id}).json()
+    return [item["original_text"] for item in items]
+
+
 def test_mailgun_webhook(client, tenants, monkeypatch):
     import hashlib
     import hmac
@@ -288,12 +301,6 @@ def test_mailgun_webhook(client, tenants, monkeypatch):
     from src.config import get_settings
 
     a, _ = tenants
-    received = []
-
-    async def capture(**kwargs):
-        received.append(kwargs["original_text"])
-
-    monkeypatch.setattr("src.routers.webhook._persist_and_run", capture)
     url = f"/webhook/mailgun/{a.business_id}"
     assert client.post(url, data={"body-plain": "hi"}).status_code == 503  # no key: closed
 
@@ -305,6 +312,7 @@ def test_mailgun_webhook(client, tenants, monkeypatch):
     assert client.post(url, data={**form, "signature": "0" * 64}).status_code == 401
     assert client.post(url, data=form).status_code == 200
     assert client.post(url, data=form).status_code == 409
+    received = _texts(client, a)
     assert len(received) == 1 and "hello" in received[0]
 
 
@@ -317,12 +325,6 @@ def test_sendgrid_webhook(client, tenants, monkeypatch):
     from src.config import get_settings
 
     a, _ = tenants
-    received = []
-
-    async def capture(**kwargs):
-        received.append(kwargs["original_text"])
-
-    monkeypatch.setattr("src.routers.webhook._persist_and_run", capture)
     private = ec.generate_private_key(ec.SECP256R1())
     public = private.public_key().public_bytes(
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
@@ -344,6 +346,7 @@ def test_sendgrid_webhook(client, tenants, monkeypatch):
     assert client.post(url, content=body + b"x", headers=headers).status_code == 401
     assert client.post(url, content=body, headers=headers).status_code == 200
     assert client.post(url, content=body, headers=headers).status_code == 409
+    received = _texts(client, a)
     assert len(received) == 1 and "hello" in received[0]
 
 
@@ -377,7 +380,7 @@ def test_unhandled_error_and_request_log_leak_nothing(client, tenants, monkeypat
     def boom(**_):
         raise RuntimeError("secret-internal-detail")
 
-    monkeypatch.setattr("src.routers.items.run_pipeline", boom)
+    monkeypatch.setattr("src.routers.items.save_item", boom)
     response = client.post("/api/items", headers=a.headers, json={
         "business_id": a.business_id, "original_text": "private-body-text",
     })

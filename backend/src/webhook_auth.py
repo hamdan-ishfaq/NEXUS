@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import get_settings
 from src.db import Business, get_db
-from src.ratelimit import claim_once
+from src.ratelimit import claim_once, was_claimed
 
 TOLERANCE = 300  # seconds a signed timestamp may differ from our clock
 
@@ -53,10 +53,24 @@ def _check_age(timestamp: str) -> None:
         raise HTTPException(status_code=401, detail="Webhook timestamp is too old")
 
 
-async def _use_once(key: bytes) -> None:
-    # Kept for twice the tolerance, so a timestamp can never outlive its record.
-    if not await claim_once(hashlib.sha256(key).hexdigest(), TOLERANCE * 2):
+async def _refuse_replay(request: Request, key: bytes) -> None:
+    digest = hashlib.sha256(key).hexdigest()
+    if await was_claimed(digest):
         raise HTTPException(status_code=409, detail="Webhook already received")
+    request.state.replay_key = digest
+
+
+async def mark_received(request: Request) -> None:
+    """
+    Call after the message is safely stored, not before: if saving fails, the
+    provider's retry must get through. Two copies that arrive at the same moment
+    both pass the check above and become one item (unique external ID).
+    """
+    # Kept for twice the tolerance, so a timestamp can never outlive its record.
+    try:
+        await claim_once(request.state.replay_key, TOLERANCE * 2)
+    except HTTPException:
+        pass  # stored already; the database still stops a duplicate
 
 
 def _disabled() -> HTTPException:
@@ -73,7 +87,7 @@ async def verify_generic(business_id: str, request: Request) -> None:
     if not _equal(signature, sign_generic(key, timestamp, business_id, body)):
         raise _bad_signature()
     _check_age(timestamp)
-    await _use_once(b"generic:" + signature.encode())
+    await _refuse_replay(request, b"generic:" + signature.encode())
 
 
 async def verify_mailgun(request: Request) -> None:
@@ -88,7 +102,7 @@ async def verify_mailgun(request: Request) -> None:
     if not token or not _equal(str(form.get("signature", "")), expected):
         raise _bad_signature()
     _check_age(timestamp)
-    await _use_once(b"mailgun:" + token.encode())
+    await _refuse_replay(request, b"mailgun:" + token.encode())
 
 
 async def verify_sendgrid(request: Request) -> None:
@@ -106,7 +120,7 @@ async def verify_sendgrid(request: Request) -> None:
         raise _bad_signature()
     _check_age(timestamp)
     # Keyed on the signed content: an ECDSA signature can be re-encoded.
-    await _use_once(b"sendgrid:" + message)
+    await _refuse_replay(request, b"sendgrid:" + message)
 
 
 async def require_business(business_id: str, db: AsyncSession = Depends(get_db)) -> str:

@@ -81,6 +81,13 @@ async def limit_register(request: Request) -> None:
     await _hit(f"nexus:rl:register:{_address(request)}", REGISTER_PER_ADDRESS)
 
 
+async def was_claimed(key: str) -> bool:
+    try:
+        return bool(await _redis().exists(f"nexus:once:{key}"))
+    except redis.RedisError:
+        raise _unavailable()
+
+
 async def claim_once(key: str, ttl: int) -> bool:
     """True the first time a key is seen within ttl seconds."""
     try:

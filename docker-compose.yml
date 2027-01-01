@@ -1,5 +1,6 @@
 services:
   backend:
+    image: nexus-backend
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -28,6 +29,39 @@ services:
               count: 1
               capabilities: [gpu]
     restart: unless-stopped
+
+  # Runs the pipeline and sends replies. Same image and settings as the API.
+  worker: &background
+    image: nexus-backend
+    command: celery -A src.worker worker --loglevel=info --concurrency=2
+    volumes:
+      - ./backend/src:/app/src
+      - ./data:/app/data
+      - ${HOME}/.cache/huggingface:/root/.cache/huggingface
+    env_file:
+      - ./backend/.env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://nexus:nexus_password@db:5432/nexus_db
+      - REDIS_URL=redis://cache:6379/0
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  # Sweeps for stuck work and polls Gmail. Run exactly one.
+  scheduler:
+    <<: *background
+    command: celery -A src.worker beat --loglevel=info -s /tmp/celerybeat-schedule
+    deploy: {}
 
   db:
     image: postgres:15-alpine

@@ -92,3 +92,58 @@ describe('useStream approve', () => {
     expect(caught.message).toBe('Could not reach the server. Your text is still here, try again.')
   })
 })
+
+function streamResponse(text) {
+  const chunks = [new TextEncoder().encode(text)]
+  return { ok: true, status: 200, body: { getReader: () => ({
+    read: async () => (chunks.length ? { done: false, value: chunks.shift() } : { done: true }),
+  }) } }
+}
+
+describe('useStream progress and delivery', () => {
+  it('follows an item that is still processing and shows its stored steps', async () => {
+    const fetchMock = vi.fn(async url => (String(url).includes('/api/stream/')
+      ? streamResponse('event: start\ndata: {"item_id":"item-2"}\n\n'
+        + 'id: 7\nevent: agent_complete\ndata: {"item_id":"item-2","agent":"triage"}\n\n'
+        + 'id: 8\nevent: complete\ndata: {"item_id":"item-2","status":"pending_human","draft_response":"Done"}\n\n')
+      : jsonResponse(200, [{ id: 'item-2', status: 'triaging', original_text: 'Q', steps: [] }])))
+    vi.stubGlobal('fetch', fetchMock)
+    const { result } = renderHook(() => useStream('biz'))
+
+    await waitFor(() => expect(result.current.items[0]?.draft_response).toBe('Done'))
+
+    expect(result.current.items[0].agents).toEqual(['triage'])
+    expect(fetchMock.mock.calls.some(([url]) => url === '/api/stream/item-2?after=0')).toBe(true)
+  })
+
+  it('sends a delivery decision and shows the answer', async () => {
+    const fetchMock = vi.fn(async (url, opts = {}) => (opts.method === 'POST'
+      ? jsonResponse(200, { id: 'item-1', status: 'approved', delivery: { status: 'sent' } })
+      : jsonResponse(200, [{ id: 'item-1', status: 'approved', delivery: { status: 'unclear' } }])))
+    vi.stubGlobal('fetch', fetchMock)
+    const { result } = await loadedHook()
+
+    await act(async () => { await result.current.deliver('item-1', 'mark_sent') })
+
+    expect(result.current.items[0].delivery.status).toBe('sent')
+    const post = fetchMock.mock.calls.find(([, opts]) => opts?.method === 'POST')
+    expect(post[0]).toBe('/api/items/item-1/delivery')
+    expect(JSON.parse(post[1].body)).toEqual({ action: 'mark_sent' })
+  })
+})
+
+describe('useStream notice', () => {
+  it('keeps the notice when the list is read again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => (opts.method === 'PATCH'
+      ? jsonResponse(200, { id: 'item-1', status: 'approved', notice: 'Not learned.' })
+      : jsonResponse(200, [{ id: 'item-1', status: 'pending_human', notice: null }]))))
+    const { result } = await loadedHook()
+
+    await act(async () => { await result.current.approve('item-1') })
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100) })
+
+    expect(result.current.items[0].notice).toBe('Not learned.')
+    vi.useRealTimers()
+  })
+})

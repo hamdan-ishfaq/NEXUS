@@ -1,9 +1,11 @@
 """
 Router: /api/items
-POST  /api/items          — submit an item, run the pipeline, return result
+POST  /api/items          — save an item and queue it for a worker
 GET   /api/items          — list items for a business
 GET   /api/items/{id}     — get single item with trace
-PATCH /api/items/{id}     — approve / reject (human review queue)
+PATCH /api/items/{id}     — approve / edit / reject (human review queue)
+POST  /api/items/{id}/retry    — queue a failed item again
+POST  /api/items/{id}/delivery — send a held/failed/unclear reply, or mark it sent
 """
 
 import asyncio
@@ -12,17 +14,22 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.auth import get_current_user, require_item_access, require_member
-from src.db import AsyncSessionLocal, Item, ItemStatus, ReviewAction, User, get_db
-from src.agents.graph import run_pipeline
+from src import jobs
+from src.agents.context import sender_address
 from src.agents.routing import flagged_would_auto
+from src.auth import get_current_user, require_item_access, require_member
 from src.config import get_settings
+from src.db import (
+    AsyncSessionLocal, Item, ItemEvent, ItemStatus, ItemType, Outbox, ReviewAction, User, get_db,
+)
+from src.services.intake import external_key, save_item
 from src.services.kb_service import add_document
+from src.services.outbox import outgoing_message
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +41,9 @@ router = APIRouter(prefix="/api/items", tags=["items"])
 class SubmitItemRequest(BaseModel):
     business_id: str
     original_text: str
-    item_type: str = "email"          # email | ticket | document | chat
+    item_type: ItemType = ItemType.EMAIL
     source_ref: Optional[str] = None  # external ID e.g. email message-id
+    sender_email: Optional[str] = None  # where an approved reply goes
 
 
 class ItemResponse(BaseModel):
@@ -52,7 +60,16 @@ class ItemResponse(BaseModel):
     quality_score: Optional[float]
     created_at: datetime
     updated_at: datetime
+    steps: list[str] = []                # pipeline steps that have finished
+    processing_error: Optional[str] = None
+    sender_email: Optional[str] = None
+    delivery: Optional[dict] = None      # the outgoing reply, once decided
+    sending_enabled: bool = False
     notice: Optional[str] = None         # something the reviewer should know; the action itself succeeded
+
+
+class DeliveryRequest(BaseModel):
+    action: str          # "send" | "mark_sent"
 
 
 MAX_DRAFT_CHARS = 20000
@@ -80,7 +97,34 @@ def _row_to_response(row: Item) -> ItemResponse:
         quality_score=float(row.quality_score) if row.quality_score else None,
         created_at=row.created_at,
         updated_at=row.created_at,
+        processing_error=row.processing_error,
+        sender_email=row.sender_email,
+        sending_enabled=get_settings().outbound_sending_enabled,
     )
+
+
+async def _responses(session: AsyncSession, rows) -> list[ItemResponse]:
+    """Items with their finished steps and delivery status."""
+    items = {row.id: _row_to_response(row) for row in rows}
+    if items:
+        events = await session.execute(
+            select(ItemEvent.item_id, ItemEvent.data)
+            .where(ItemEvent.item_id.in_(items), ItemEvent.event == "agent_complete")
+            .order_by(ItemEvent.id)
+        )
+        for item_id, data in events:
+            if data["agent"] not in items[item_id].steps:
+                items[item_id].steps.append(data["agent"])
+        messages = await session.execute(
+            select(Outbox).where(Outbox.item_id.in_(items))
+            .execution_options(populate_existing=True)
+        )
+        for message in messages.scalars():
+            items[message.item_id].delivery = {
+                "status": message.status, "to": message.to_address,
+                "error": message.last_error,
+            }
+    return list(items.values())
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -88,43 +132,25 @@ def _row_to_response(row: Item) -> ItemResponse:
 @router.post("", response_model=ItemResponse, status_code=201)
 async def submit_item(
     body: SubmitItemRequest,
+    response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Submit an item and run the full LangGraph pipeline synchronously."""
+    """
+    Save an item and queue it. Answers at once; a worker runs the pipeline.
+    Sending the same source_ref again returns the first item (200).
+    """
     business = await require_member(db, user, body.business_id)
-    item_id = str(uuid.uuid4())
-
-    # Run pipeline (blocking — we'll add SSE streaming in next commit)
-    result = run_pipeline(
-        item_id=item_id,
-        business_id=str(business.id),
-        original_text=body.original_text,
-        item_type=body.item_type,
+    item, created = await asyncio.to_thread(
+        save_item, business_id=business.id, original_text=body.original_text,
+        item_type=body.item_type, source="api",
+        external_id=external_key("api", body.source_ref),
+        sender_email=sender_address(body.sender_email or ""),
     )
-
-    # Determine DB status from pipeline route
-    route = result.get("route", "human")
-    status = "auto_handled" if route == "auto" else "pending_human"
-
+    if not created:
+        response.status_code = 200
     async with AsyncSessionLocal() as session:
-        item = Item(
-            id=uuid.UUID(item_id),
-            business_id=business.id,
-            item_type=body.item_type,
-            original_text=body.original_text,
-            status=status,
-            category=result.get("category"),
-            urgency=result.get("urgency"),
-            draft_response=result.get("draft_response"),
-            quality_score=result.get("quality_score"),
-            route_reason=result.get("route_reason"),
-        )
-        session.add(item)
-
-        await session.commit()
-        await session.refresh(item)
-        return _row_to_response(item)
+        return (await _responses(session, [await session.get(Item, item.id)]))[0]
 
 
 @router.get("", response_model=list[ItemResponse])
@@ -144,7 +170,7 @@ async def list_items(
             stmt = stmt.where(Item.status == status)
         stmt = stmt.order_by(Item.created_at.desc()).limit(limit).offset(offset)
         rows = (await session.execute(stmt)).scalars().all()
-        return [_row_to_response(r) for r in rows]
+        return await _responses(session, rows)
 
 
 @router.get("/{item_id}", response_model=ItemResponse,
@@ -154,7 +180,71 @@ async def get_item(item_id: uuid.UUID):
         row = await session.get(Item, item_id)
         if not row:
             raise HTTPException(status_code=404, detail="Item not found")
-        return _row_to_response(row)
+        return (await _responses(session, [row]))[0]
+
+
+@router.post("/{item_id}/retry", response_model=ItemResponse,
+             dependencies=[Depends(require_item_access)])
+async def retry_item(item_id: uuid.UUID):
+    """Queue a failed item again. It continues at the step that failed."""
+    async with AsyncSessionLocal() as session:
+        row = (await session.execute(
+            update(Item)
+            .where(Item.id == item_id, Item.status == ItemStatus.FAILED)
+            .values(status=ItemStatus.PENDING, attempts=0, processing_error=None,
+                    next_attempt_at=None, queued_at=datetime.now(timezone.utc))
+            .returning(Item)
+            .execution_options(synchronize_session=False)
+        )).scalar_one_or_none()
+        if row is None:
+            raise HTTPException(status_code=409, detail="Only a failed item can be retried.")
+        await session.commit()
+        await asyncio.to_thread(jobs.publish, jobs.PROCESS, item_id)
+        return (await _responses(session, [row]))[0]
+
+
+# action -> (delivery states it is allowed from, new state)
+DELIVERY_ACTIONS = {
+    "send": (("held", "failed", "unclear"), "pending"),
+    "mark_sent": (("unclear",), "sent"),
+}
+
+
+@router.post("/{item_id}/delivery", response_model=ItemResponse,
+             dependencies=[Depends(require_item_access)])
+async def resolve_delivery(
+    item_id: uuid.UUID,
+    body: DeliveryRequest,
+    user: User = Depends(get_current_user),
+):
+    """A person decides about a reply that is held, failed or unclear."""
+    if body.action not in DELIVERY_ACTIONS:
+        raise HTTPException(status_code=400, detail="action must be send | mark_sent")
+    if body.action == "send" and not get_settings().outbound_sending_enabled:
+        raise HTTPException(status_code=409, detail="Sending is switched off")
+    allowed, new_status = DELIVERY_ACTIONS[body.action]
+    now = datetime.now(timezone.utc)
+    values = {"status": new_status, "resolved_by": user.id, "last_error": None,
+              "lease_token": None, "lease_expires_at": None}
+    if new_status == "pending":
+        values.update(attempts=0, next_attempt_at=func.now())
+    else:
+        values["sent_at"] = now
+    async with AsyncSessionLocal() as session:
+        message_id = (await session.execute(
+            update(Outbox)
+            .where(Outbox.item_id == item_id, Outbox.status.in_(allowed))
+            .values(**values)
+            .returning(Outbox.id)
+            .execution_options(synchronize_session=False)
+        )).scalar_one_or_none()
+        if message_id is None:
+            raise HTTPException(
+                status_code=409, detail="The delivery status has changed. Nothing was done.")
+        await session.commit()
+        if new_status == "pending":
+            await asyncio.to_thread(jobs.publish, jobs.DELIVER, message_id)
+        return (await _responses(session, [await session.get(Item, item_id)]))[0]
 
 
 async def _conflict(session, item_id: uuid.UUID) -> HTTPException:
@@ -226,6 +316,9 @@ async def review_item(
         # keep the AI draft the first time; later reads use draft_response
         "original_draft_response": func.coalesce(Item.original_draft_response, Item.draft_response),
     }
+    # the worker closes the paused graph run afterwards
+    values["resume_pending"] = True
+    values["queued_at"] = datetime.now(timezone.utc)
     if body.action == "edit":
         values["draft_response"] = text
     stmt = (
@@ -240,8 +333,17 @@ async def review_item(
         row = (await session.execute(stmt)).scalar_one_or_none()
         if row is None:
             raise await _conflict(session, item_id)
+        # The decision and the outgoing reply are saved in one transaction.
+        message = None
+        if new_status == ItemStatus.APPROVED and row.draft_response:
+            message = outgoing_message(row, row.draft_response)
+            session.add(message)
         await session.commit()
-    response = _row_to_response(row)
+        response = (await _responses(session, [row]))[0]
+    await asyncio.to_thread(jobs.publish, jobs.RESUME, row.id)
+    if message is not None and message.status == "pending":
+        await asyncio.to_thread(jobs.publish, jobs.DELIVER, message.id)
+    # Learning runs after the commit and never undoes or blocks the approval.
     if body.action in ("approve", "edit"):
         response.notice = await _learn_approved_answer(row)
     return response

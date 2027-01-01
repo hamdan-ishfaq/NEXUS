@@ -11,6 +11,7 @@ import json
 import logging
 import time
 
+from src.agents.errors import raise_if_temporary
 from src.agents.state import AgentState
 from src.agents.agent_base import run_agent_loop, parse_json_response
 from src.agents.tools import lookup_order, make_search_kb
@@ -158,6 +159,7 @@ def draft_agent(state: AgentState) -> AgentState:
         state["error"]            = f"draft json: {e}"
 
     except Exception as e:
+        raise_if_temporary(e)
         logger.error(f"[DRAFT] error: {e}")
         state["draft_response"]   = ""
         state["draft_confidence"] = 0.0

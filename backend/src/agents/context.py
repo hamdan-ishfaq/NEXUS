@@ -19,6 +19,7 @@ from pathlib import Path
 
 import psycopg2
 
+from src.agents.errors import raise_if_temporary
 from src.agents.state import AgentState
 
 def sender_address(value: str) -> str:
@@ -27,7 +28,8 @@ def sender_address(value: str) -> str:
     return address if "@" in address else ""
 
 
-def get_sender_history(sender_email: str, business_id: str, limit: int = 5) -> str:
+def get_sender_history(sender_email: str, business_id: str, limit: int = 5,
+                       exclude_item_id: str | None = None) -> str:
     """Fetch previous items from same sender for conversation memory."""
     address = sender_address(sender_email)
     if not address:
@@ -37,12 +39,16 @@ def get_sender_history(sender_email: str, business_id: str, limit: int = 5) -> s
         conn = psycopg2.connect(db_url)
         cur = conn.cursor()
         cur.execute("""
-            SELECT original_text, draft_response, category, quality_score, created_at
+            SELECT original_text,
+                   CASE WHEN status::text IN ('APPROVED', 'AUTO_HANDLED')
+                        THEN draft_response END,
+                   category, quality_score, created_at
             FROM items
             WHERE business_id = %s AND lower(sender_email) = %s
+              AND id::text <> %s
             ORDER BY created_at DESC
             LIMIT %s
-        """, (business_id, address, limit))
+        """, (business_id, address, str(exclude_item_id or ""), limit))
         rows = cur.fetchall()
         cur.close()
         conn.close()
@@ -52,10 +58,14 @@ def get_sender_history(sender_email: str, business_id: str, limit: int = 5) -> s
         for i, (orig, draft, cat, score, ts) in enumerate(rows, 1):
             history += f"[{i}] {str(ts)[:10]} | {cat} | quality={score or 0:.0%}\n"
             history += f"  Customer: {str(orig)[:150]}...\n"
-            history += f"  NEXUS replied: {str(draft)[:200]}...\n\n"
+            if draft:
+                history += f"  Our approved reply: {str(draft)[:200]}...\n\n"
+            else:
+                history += "  (no reply was approved)\n\n"
         history += "=== END CUSTOMER HISTORY ===\n"
         return history
     except Exception:
+        logger.warning("[CONTEXT] Could not load the sender history", exc_info=True)
         return ""
 
 
@@ -196,6 +206,11 @@ def context_agent(state: AgentState) -> AgentState:
     logger.info(f"[CONTEXT] item_id={state['item_id']} business={state['business_id']}")
     state["current_agent"] = "context"
 
+    # Earlier messages from the same address, within this business only.
+    state["sender_history"] = get_sender_history(
+        state.get("sender_email") or "", state["business_id"], exclude_item_id=state["item_id"]
+    )
+
     try:
         # Build search query from original text + triage category
         query_parts = [state["original_text"][:500]]
@@ -206,7 +221,8 @@ def context_agent(state: AgentState) -> AgentState:
         passages = _hybrid_search(query, state["business_id"], k=5)
 
         if passages:
-            state["kb_passages"] = passages
+            # plain floats: the search returns NumPy numbers, which cannot be checkpointed
+            state["kb_passages"] = [{**p, "score": float(p["score"])} for p in passages]
             logger.info(
                 f"[CONTEXT] Found {len(passages)} passages, "
                 f"top score={passages[0]['score']:.3f} "
@@ -217,6 +233,7 @@ def context_agent(state: AgentState) -> AgentState:
             logger.info(f"[CONTEXT] No KB found for business {state['business_id']}")
 
     except Exception as e:
+        raise_if_temporary(e)
         logger.error(f"[CONTEXT] error: {e}")
         state["kb_passages"] = []
         state["error"] = f"context: {e}"

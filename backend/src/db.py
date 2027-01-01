@@ -5,7 +5,7 @@ from typing import AsyncGenerator
 
 from sqlalchemy import (
     Column, String, Text, Enum, TIMESTAMP, ForeignKey,
-    Integer, Float, JSON, Index, func
+    BigInteger, Boolean, Integer, Float, JSON, Index, func
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.ext.asyncio import (
@@ -55,6 +55,7 @@ class ItemStatus(str, enum.Enum):
     APPROVED       = "approved"
     REJECTED       = "rejected"
     CLOSED         = "closed"
+    FAILED         = "failed"        # processing gave up; a person can retry
 
 
 class ReviewAction(str, enum.Enum):
@@ -149,6 +150,22 @@ class Item(Base):
     created_at      = Column(TIMESTAMP(timezone=True), default=datetime.utcnow, nullable=False, index=True)
     resolved_at     = Column(TIMESTAMP(timezone=True), nullable=True)
 
+    # Intake
+    external_id     = Column(String(512), nullable=True)   # provider message ID or webhook token
+    source          = Column(String(30),  nullable=True)   # api / stream / generic / gmail ...
+    subject         = Column(String(500), nullable=True)
+    reply_to_message_id = Column(String(500), nullable=True)
+    auto_reply_allowed  = Column(Boolean, default=True, server_default="true", nullable=False)
+
+    # Background processing
+    attempts        = Column(Integer, default=0, server_default="0", nullable=False)
+    lease_token     = Column(UUID(as_uuid=True), nullable=True)
+    lease_expires_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    next_attempt_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    queued_at       = Column(TIMESTAMP(timezone=True), nullable=True)
+    processing_error = Column(Text, nullable=True)         # safe to show to staff
+    resume_pending  = Column(Boolean, default=False, server_default="false", nullable=False)
+
     business = relationship("Business",   back_populates="items")
     traces   = relationship("AgentTrace", back_populates="item",     cascade="all, delete-orphan")
 
@@ -156,6 +173,54 @@ class Item(Base):
 # Customer history lookup: one sender within one business, newest first.
 Index("ix_items_business_sender",
       Item.business_id, func.lower(Item.sender_email), Item.created_at)
+
+
+# One provider message makes one item, per business.
+Index("uq_items_business_external", Item.business_id, Item.external_id, unique=True,
+      postgresql_where=Item.external_id.isnot(None))
+
+
+class ItemEvent(Base):
+    """Progress of one item, written by the worker and read by the live stream."""
+    __tablename__ = "item_events"
+
+    id         = Column(BigInteger, primary_key=True, autoincrement=True)
+    item_id    = Column(UUID(as_uuid=True), ForeignKey("items.id", ondelete="CASCADE"), nullable=False)
+    event      = Column(String(30), nullable=False)
+    data       = Column(JSON, nullable=False)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+
+Index("ix_item_events_item", ItemEvent.item_id, ItemEvent.id)
+
+
+class Outbox(Base):
+    """One outgoing reply per item.
+
+    status: held (sending was off) | pending | sending | sent | failed |
+            unclear (it may have gone out, a person decides) | no_address
+    """
+    __tablename__ = "outbox"
+
+    id          = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    item_id     = Column(UUID(as_uuid=True), ForeignKey("items.id", ondelete="CASCADE"),
+                         nullable=False, unique=True)   # the idempotency key
+    to_address  = Column(String(320), nullable=True)
+    subject     = Column(String(500), nullable=False, default="")
+    body        = Column(Text, nullable=False)
+    in_reply_to = Column(String(500), nullable=True)
+    status      = Column(String(20), nullable=False)
+    attempts    = Column(Integer, default=0, server_default="0", nullable=False)
+    lease_token = Column(UUID(as_uuid=True), nullable=True)
+    lease_expires_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    next_attempt_at  = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    last_error  = Column(Text, nullable=True)
+    resolved_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at  = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    sent_at     = Column(TIMESTAMP(timezone=True), nullable=True)
+
+
+Index("ix_outbox_status", Outbox.status, Outbox.next_attempt_at)
 
 
 class AgentTrace(Base):

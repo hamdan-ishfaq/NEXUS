@@ -133,11 +133,13 @@ def call_llm(
 
     Returns the raw text response. Callers are responsible for JSON parsing.
     """
+    primary_error = None
     if prefer == "gemini":
         try:
             result = _call_groq(system, user, json_mode=json_mode)
             return result
         except Exception as e:
+            primary_error = e
             logger.warning(f"[LLM] Groq failed ({e}), falling back to local model")
 
     # Fallback: local Phi-3
@@ -146,7 +148,8 @@ def call_llm(
         return result
     except Exception as e:
         logger.error(f"[LLM] Local model also failed: {e}")
-        raise RuntimeError(f"Both LLM backends failed. Last error: {e}") from e
+        # Chain the first failure: a rate limit there is worth a retry later.
+        raise RuntimeError(f"Both LLM backends failed. Last error: {e}") from (primary_error or e)
 
 
 def call_llm_json(system: str, user: str) -> dict:

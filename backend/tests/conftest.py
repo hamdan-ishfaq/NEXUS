@@ -23,11 +23,17 @@ os.environ["GMAIL_USER"] = ""
 os.environ["GMAIL_APP_PASSWORD"] = ""
 os.environ["SLACK_WEBHOOK_URL"] = ""
 os.environ["KB_BASE_PATH"] = tempfile.mkdtemp(prefix="nexus-kb-")
+os.environ["GROQ_API_KEY"] = ""  # tests never reach a real model
+os.environ["AUTO_SEND_ENABLED"] = "false"
+os.environ["OUTBOUND_SENDING_ENABLED"] = "false"
 
 import pytest  # noqa: E402
 from langchain_core.embeddings import Embeddings  # noqa: E402
 import redis  # noqa: E402
+import stub_model  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+
+from src import jobs  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -84,6 +90,43 @@ def _clear_rate_limits():
         pass  # pure unit tests run without Redis
     finally:
         connection.close()
+
+
+class Queue:
+    """Collects the jobs instead of sending them to Redis; run() plays the worker."""
+
+    def __init__(self):
+        self.jobs: list[tuple[str, str]] = []
+        self.publish_to_redis = jobs.publish
+
+    def publish(self, task, object_id, countdown=0):
+        self.jobs.append((task, str(object_id)))
+        return True
+
+    def run(self):
+        from src.services import outbox, processing
+
+        handlers = {jobs.PROCESS: processing.process_item,
+                    jobs.RESUME: processing.resume_review, jobs.DELIVER: outbox.deliver}
+        results = []
+        while self.jobs:
+            task, object_id = self.jobs.pop(0)
+            results.append(handlers[task](object_id))
+        return results
+
+
+@pytest.fixture(autouse=True)
+def queue(monkeypatch):
+    fake = Queue()
+    monkeypatch.setattr(jobs, "publish", fake.publish)
+    return fake
+
+
+@pytest.fixture
+def model(monkeypatch):
+    stub_model.reset()
+    stub_model.install(monkeypatch.setattr)
+    return stub_model
 
 
 class Tenant:

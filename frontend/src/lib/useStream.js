@@ -3,48 +3,123 @@ import { apiFetch, readEvents } from './api'
 
 const API = ''
 
+// Statuses in which a worker still has something to do.
+export const PROCESSING = ['streaming', 'pending', 'triaging']
+
+// A server item as the card shows it. Steps seen on the stream are kept, because
+// they can be newer than a list answer.
+function fromServer(row, previous) {
+  return {
+    ...previous,
+    ...row,
+    // only the answer to an action carries it; later list reads must not erase it
+    notice: row.notice || previous?.notice,
+    agents: [...new Set([...(previous?.agents || []), ...(row.steps || [])])],
+    activeStep: PROCESSING.includes(row.status) ? previous?.activeStep : null,
+  }
+}
+
 export function useStream(businessId) {
   const [items, setItems] = useState([])
-  const polledIds = useRef(new Set())
+  const following = useRef(new Set())   // item ids with an open event stream
+  const cursors = useRef(new Map())     // item id -> last event id seen
+  const abort = useRef(null)
 
-  // Poll DB every 5s for webhook-delivered items
-  useEffect(() => {
-    
-    const poll = async () => {
-      try {
-        const r = await apiFetch(`${API}/api/items?business_id=${businessId}&limit=20`)
-        if (!r.ok) return
-        const data = await r.json()
-        const dbItems = Array.isArray(data) ? data : (data.items || [])
-        setItems(prev => {
-          const existingIds = new Set(prev.map(i => i.id))
-          const newItems = dbItems
-            .filter(i => !existingIds.has(i.id) && !polledIds.current.has(i.id))
-            .map(i => ({
-              id:            i.id,
-              status:        i.status,
-              agents:        ['triage','context','research','draft','quality','router'],
-              original_text: i.original_text,
-              category:      i.category,
-              urgency:       i.urgency,
-              quality_score: i.quality_score,
-              route:         i.route,
-              would_have_been_automatic: i.would_have_been_automatic,
-              draft_response: i.draft_response,
-              created_at:    i.created_at,
-              source:        'webhook',
-            }))
-          newItems.forEach(i => polledIds.current.add(i.id))
-          return newItems.length > 0 ? [...newItems, ...prev] : prev
-        })
-      } catch {}
-    }
-    poll()
-    const id = setInterval(poll, 5000)
-    return () => clearInterval(id)
+  const change = useCallback((id, update) => {
+    setItems(prev => prev.map(item => (item.id === id ? { ...item, ...update(item) } : item)))
   }, [])
 
-  const submit = useCallback((businessId, text, itemType = 'email') => {
+  const replace = useCallback(row => {
+    change(row.id, item => fromServer(row, item))
+  }, [change])
+
+  const load = useCallback(async () => {
+    try {
+      const r = await apiFetch(`${API}/api/items?business_id=${businessId}&limit=20`, { signal: abort.current?.signal })
+      if (!r.ok) return []
+      const rows = await r.json()
+      setItems(prev => {
+        const known = new Map(prev.map(i => [i.id, i]))
+        const added = rows.filter(row => !known.has(row.id)).map(row => fromServer(row))
+        const updated = prev.map(item => {
+          const row = rows.find(x => x.id === item.id)
+          return row ? fromServer(row, item) : item
+        })
+        return [...added, ...updated]
+      })
+      return rows
+    } catch {
+      return [] // the next poll tries again
+    }
+  }, [businessId])
+
+  // Applies one stored event of one item.
+  const apply = useCallback((id, event, data) => {
+    if (event === 'step_started') {
+      change(id, () => ({ status: 'triaging', activeStep: data.agent, processing_error: null }))
+    } else if (event === 'agent_complete') {
+      change(id, item => ({
+        agents: [...new Set([...item.agents, data.agent])],
+        activeStep: null,
+        category: data.category ?? item.category,
+        urgency: data.urgency ?? item.urgency,
+        quality_score: data.quality_score ?? item.quality_score,
+      }))
+    } else if (event === 'retrying') {
+      change(id, () => ({ status: 'pending', activeStep: null, processing_error: data.error }))
+    } else if (event === 'complete') {
+      change(id, () => ({
+        status: data.status,
+        activeStep: null,
+        processing_error: null,
+        route: data.route_reason,
+        would_have_been_automatic: data.would_have_been_automatic,
+        category: data.category,
+        urgency: data.urgency,
+        quality_score: data.quality_score,
+        draft_response: data.draft_response,
+      }))
+    } else if (event === 'error') {
+      change(id, () => ({ status: 'failed', activeStep: null, processing_error: data.error }))
+    }
+  }, [change])
+
+  const readItem = useCallback((res, id) => readEvents(res, (event, data, eventId) => {
+    if (eventId) cursors.current.set(id, eventId)
+    apply(id, event, data)
+  }), [apply])
+
+  // Watch an item from where we left off. A dropped stream is opened again by
+  // the next poll.
+  const follow = useCallback(async id => {
+    if (following.current.has(id)) return
+    following.current.add(id)
+    try {
+      const after = cursors.current.get(id) || 0
+      const res = await apiFetch(`${API}/api/stream/${id}?after=${after}`, { signal: abort.current?.signal })
+      if (res.ok) await readItem(res, id)
+    } catch {
+      // reconnects on the next poll
+    } finally {
+      following.current.delete(id)
+    }
+  }, [readItem])
+
+  useEffect(() => {
+    abort.current = new AbortController()
+    const poll = async () => {
+      const rows = await load()
+      rows.filter(r => PROCESSING.includes(r.status)).forEach(r => follow(r.id))
+    }
+    poll()
+    const timer = setInterval(poll, 5000)
+    return () => {
+      clearInterval(timer)
+      abort.current.abort()
+    }
+  }, [load, follow])
+
+  const submit = useCallback(async (business, text, itemType = 'email') => {
     const tempId = 'temp-' + Math.random().toString(36).slice(2) + '-' + Date.now()
 
     // Add pending card immediately
@@ -53,93 +128,44 @@ export function useStream(businessId) {
       status: 'streaming',
       agents: [],
       original_text: text,
-      category: null,
-      urgency: null,
-      quality_score: null,
-      route: null,
-      draft_response: null,
       created_at: new Date().toISOString(),
     }, ...prev])
 
-    // The server's id, once an event has told us what it is
-    let itemId = null
-    let finished = false
-    const markFailed = () => setItems(prev => prev.map(item =>
-      item.id === tempId || item.id === itemId ? { ...item, status: 'error' } : item
-    ))
-
-    const onEvent = (event, data) => {
-      itemId = data.item_id ?? itemId
-      if (event === 'agent_complete') {
-        setItems(prev => prev.map(item =>
-          item.id === tempId
-            ? {
-                ...item,
-                id: data.item_id,   // replace temp id with real one after first event
-                agents: [...item.agents, data.agent],
-                category: data.category ?? item.category,
-                urgency: data.urgency ?? item.urgency,
-                quality_score: data.quality_score ?? item.quality_score,
-                route: data.route ?? item.route,
-              }
-            : item.id === data.item_id
-            ? {
-                ...item,
-                agents: [...(item.agents || []), data.agent],
-                category: data.category ?? item.category,
-                urgency: data.urgency ?? item.urgency,
-                quality_score: data.quality_score ?? item.quality_score,
-                route: data.route ?? item.route,
-              }
-            : item
-        ))
-      } else if (event === 'complete') {
-        finished = true
-        setItems(prev => prev.map(item =>
-          item.id === tempId || item.id === data.item_id
-            ? {
-                ...item,
-                id: data.item_id,
-                status: data.status,
-                route: data.route_reason,
-                would_have_been_automatic: data.would_have_been_automatic,
-                category: data.category,
-                urgency: data.urgency,
-                quality_score: data.quality_score,
-                draft_response: data.draft_response,
-                agents: ['triage', 'context', 'research', 'draft', 'quality', 'router'],
-              }
-            : item
-        ))
-      } else if (event === 'error') {
-        finished = true
-        markFailed()
-      }
-    }
-
-    apiFetch(`${API}/api/stream/process`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ business_id: businessId, original_text: text, item_type: itemType }),
-    })
-      .then(res => {
-        if (!res.ok) throw new Error(`${res.status}`)
-        return readEvents(res, onEvent)
+    // The server's id: the first event carries it, and by then the item is saved.
+    let id = null
+    try {
+      const res = await apiFetch(`${API}/api/stream/process`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ business_id: business, original_text: text, item_type: itemType }),
+        signal: abort.current?.signal,
       })
-      .then(() => { if (!finished) markFailed() })
-      .catch(markFailed)
-  }, [])
+      if (!res.ok) throw new Error(`${res.status}`)
+      await readEvents(res, (event, data, eventId) => {
+        if (!id) {
+          id = data.item_id
+          following.current.add(id)
+          setItems(prev => prev
+            .filter(item => item.id !== id)
+            .map(item => (item.id === tempId ? { ...item, id, status: 'pending' } : item)))
+        }
+        if (eventId) cursors.current.set(id, eventId)
+        apply(id, event, data)
+      })
+    } catch {
+      // Once saved, a broken stream is not a failure: the poll picks it up again.
+      if (!id) change(tempId, () => ({ status: 'error' }))
+    } finally {
+      if (id) following.current.delete(id)
+      else change(tempId, item => (item.status === 'streaming' ? { status: 'error' } : {}))
+    }
+  }, [apply, change])
 
-  // Throws an Error whose message is shown to the reviewer when the save fails.
-  const approve = useCallback(async (itemId, action = 'approve', editedResponse = null) => {
-    const body = { action, ...(editedResponse ? { edited_response: editedResponse } : {}) }
+  // Throws an Error whose message is shown to the person when the save fails.
+  const send = useCallback(async (path, options) => {
     let res
     try {
-      res = await apiFetch(`${API}/api/items/${itemId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
+      res = await apiFetch(`${API}${path}`, options)
     } catch {
       throw new Error('Could not reach the server. Your text is still here, try again.')
     }
@@ -149,11 +175,28 @@ export function useStream(businessId) {
       throw new Error(typeof detail === 'string' && detail ? detail : `Could not save (HTTP ${res.status}). Your text is still here.`)
     }
     const updated = await res.json()
-    setItems(prev => prev.map(item =>
-      item.id === itemId ? { ...item, status: updated.status, draft_response: updated.draft_response } : item
-    ))
+    replace(updated)
     return updated
-  }, [])
+  }, [replace])
 
-  return { items, submit, approve }
+  const post = useCallback((path, method, body) => send(path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }), [send])
+
+  const approve = useCallback((itemId, action = 'approve', editedResponse = null) => (
+    post(`/api/items/${itemId}`, 'PATCH', { action, ...(editedResponse ? { edited_response: editedResponse } : {}) })
+  ), [post])
+
+  const retry = useCallback(async itemId => {
+    await post(`/api/items/${itemId}/retry`, 'POST')
+    follow(itemId)
+  }, [post, follow])
+
+  const deliver = useCallback((itemId, action) => (
+    post(`/api/items/${itemId}/delivery`, 'POST', { action })
+  ), [post])
+
+  return { items, submit, approve, retry, deliver }
 }

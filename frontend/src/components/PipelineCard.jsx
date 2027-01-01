@@ -29,13 +29,53 @@ const URGENCY_DOTS = {
   5: 'bg-red',
 }
 
-export default function PipelineCard({ item, onApprove, onReject, onSaveEdit }) {
+const BUTTON = 'py-2 px-3 rounded-lg border font-mono text-[10px] tracking-widest transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed'
+
+// What happened to the outgoing reply, in words, and what a person can do now.
+function deliveryView(item) {
+  const { status, to, error } = item.delivery
+  const lead = item.status === 'auto_handled' ? 'Handled automatically' : 'Approved'
+  const off = { tone: 'text-amber', text: `${lead}, sending is switched off` }
+  const sendNow = { action: 'send', label: 'SEND NOW' }
+  switch (status) {
+    case 'held':
+      return item.sending_enabled
+        ? { tone: 'text-amber', text: `${lead}, not sent: sending was off at the time`, actions: [sendNow] }
+        : off
+    case 'pending':
+      if (!item.sending_enabled) return off
+      return { tone: 'text-cyan', text: error ? `Waiting to try again. ${error}` : `${lead}, waiting to be sent` }
+    case 'sending':
+      return { tone: 'text-cyan', text: 'Sending' }
+    case 'sent':
+      return { tone: 'text-green', text: `Reply sent to ${to}` }
+    case 'failed':
+      return { tone: 'text-red', text: `Not sent. ${error || ''}`, actions: [{ ...sendNow, label: 'TRY SENDING AGAIN' }] }
+    case 'unclear':
+      return {
+        tone: 'text-red',
+        text: error,
+        actions: [
+          { action: 'mark_sent', label: 'IT ARRIVED' },
+          { action: 'send', label: 'SEND AGAIN (MAY ARRIVE TWICE)' },
+        ],
+      }
+    default:
+      return { tone: 'text-amber', text: `${lead}. No reply address, so nothing will be sent.` }
+  }
+}
+
+export default function PipelineCard({ item, onApprove, onReject, onSaveEdit, onRetry, onDelivery }) {
   const [editing, setEditing] = useState(false)
   const [editText, setEditText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const textId = useId()
-  const isStreaming = item.status === 'streaming'
+  const isQueued   = item.status === 'pending'
+  const isStreaming = item.status === 'streaming' || item.status === 'triaging' || isQueued
+  const isFailed   = item.status === 'failed'
+  const isRejected = item.status === 'rejected'
+  const delivery   = item.delivery ? deliveryView(item) : null
   const isAuto     = item.status === 'auto_handled'
   const isHuman    = item.status === 'pending_human'
   const isApproved = item.status === 'approved'
@@ -111,10 +151,10 @@ export default function PipelineCard({ item, onApprove, onReject, onSaveEdit }) 
               isAuto     ? 'text-green  border-green/30  bg-green/5'  :
               isHuman    ? 'text-amber  border-amber/30  bg-amber/5'  :
               isApproved ? 'text-cyan   border-cyan/30   bg-cyan/5'   :
-              isError    ? 'text-red    border-red/30    bg-red/5'    :
+              isError || isFailed || isRejected ? 'text-red border-red/30 bg-red/5' :
               'text-muted2 border-muted/30 bg-muted/5 animate-pulse'
             }`}>
-              {isAuto ? 'AUTO' : isHuman ? 'REVIEW' : isApproved ? 'APPROVED' : isError ? 'ERROR' : 'PROCESSING'}
+              {isAuto ? 'AUTO' : isHuman ? 'REVIEW' : isApproved ? 'APPROVED' : isRejected ? 'REJECTED' : isFailed ? 'FAILED' : isError ? 'ERROR' : isQueued ? 'QUEUED' : 'PROCESSING'}
             </span>
 
             {/* Urgency */}
@@ -132,7 +172,7 @@ export default function PipelineCard({ item, onApprove, onReject, onSaveEdit }) 
         <div className="flex items-center gap-1 mb-4">
           {AGENTS.map((agent, i) => {
             const done    = item.agents?.includes(agent)
-            const active  = isStreaming && item.agents?.length === i
+            const active  = isStreaming && item.activeStep === agent
             return (
               <div key={agent} className="flex items-center gap-1 flex-1">
                 <div className="flex-1">
@@ -188,6 +228,28 @@ export default function PipelineCard({ item, onApprove, onReject, onSaveEdit }) 
           </div>
         )}
 
+        {/* Temporary or final processing problem */}
+        {(isFailed || (isQueued && item.processing_error)) && (
+          <p role="status" className={`font-mono text-[10px] mb-3 ${isFailed ? 'text-red' : 'text-amber'}`}>
+            {item.processing_error || 'Processing failed.'}
+          </p>
+        )}
+        {isFailed && onRetry && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => run(() => onRetry(item.id))}
+            className={`${BUTTON} w-full mb-3 border-cyan/30 bg-cyan/5 text-cyan`}
+          >
+            RETRY
+          </button>
+        )}
+        {isError && (
+          <p role="status" className="font-mono text-[10px] text-red mb-3">
+            Could not submit this message. Nothing was saved.
+          </p>
+        )}
+
         {/* Edit box: staff change the AI draft here before it is approved */}
         {isHuman && editing && (
           <div className="mb-3">
@@ -235,6 +297,35 @@ export default function PipelineCard({ item, onApprove, onReject, onSaveEdit }) 
             </motion.div>
           )}
         </AnimatePresence>
+
+        {/* Something the reviewer should know; the action itself succeeded */}
+        {item.notice && (
+          <p role="alert" className="font-mono text-[10px] text-amber mb-3">
+            {item.notice}
+          </p>
+        )}
+
+        {/* The outgoing reply */}
+        {delivery && (
+          <div className="mb-3">
+            <p role="status" className={`font-mono text-[10px] ${delivery.tone}`}>{delivery.text}</p>
+            {delivery.actions && onDelivery && (
+              <div className="flex gap-2 mt-2">
+                {delivery.actions.map(({ action, label }) => (
+                  <button
+                    key={action}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => run(() => onDelivery(item.id, action))}
+                    className={`${BUTTON} flex-1 border-b2 bg-s2 text-muted2`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Human review actions */}
         <AnimatePresence>

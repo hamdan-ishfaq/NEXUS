@@ -11,11 +11,13 @@
 
 ## What It Does
 
-NEXUS connects to a Gmail inbox, polls for new emails, runs each one through a 5-agent LangGraph pipeline, and either:
-- **Auto-replies** with a grounded, KB-cited response (quality score ≥ 0.75)
-- **Escalates to human review** with a Slack notification + approve/reject queue
+NEXUS takes in messages (Gmail, webhooks, the API, the dashboard), saves each one, and runs it through a 5-agent LangGraph pipeline in a background worker. The result is either:
+- **Human review** (the default): a draft waits until a person approves, edits or rejects it
+- **Automatic reply**, only when both `OUTBOUND_SENDING_ENABLED` and `AUTO_SEND_ENABLED` are on
 
-Drafts are written from your knowledge base, and the writer is asked to cite the policies it uses. The customer's previous interactions are not passed to the writer yet.
+Nothing is e-mailed unless `OUTBOUND_SENDING_ENABLED=true`; it is off by default. How saving, retries, approval and sending work, and their limits: [docs/architecture.md](docs/architecture.md).
+
+Drafts are written from your knowledge base, and the writer is asked to cite the policies it uses. Earlier messages from the same sender to the same business are passed to the writer.
 
 ---
 
@@ -25,10 +27,11 @@ Drafts are written from your knowledge base, and the writer is asked to cite the
 |--------|--------|
 | 5-agent LangGraph pipeline | ✅ |
 | Hybrid BM25 + FAISS RAG (Cohere reranking when `COHERE_API_KEY` is set) | ✅ |
-| Gmail IMAP polling + SMTP auto-reply | ✅ |
-| Conversation memory (sender history) | Helper written, not yet used by the pipeline |
+| Gmail IMAP polling + SMTP replies (off by default) | ✅ |
+| Background workers with checkpoints, retries and an outbox | ✅ |
+| Conversation memory (same sender, same business) | ✅ |
 | Learning from approved answers (off by default, it stores customer messages) | ✅ |
-| CSAT rating in every auto-reply | ✅ |
+| CSAT rating footer in every reply | ✅ |
 | Slack notifications for human review | ✅ |
 | Knowledge base import from URLs (importing a URL again replaces it) | ✅ |
 | Shareable read-only client dashboard | ✅ |
@@ -51,7 +54,7 @@ Inbound Email / Ticket / Document
            │
     ┌──────▼──────┐
     │   CONTEXT   │  BM25 + FAISS hybrid search → Cohere rerank (if configured)
-    └──────┬──────┘
+    └──────┬──────┘  + earlier messages from the same sender
            │
     ┌──────▼──────┐
     │  RESEARCH   │  lookup_order, web_search, entity extraction
@@ -68,8 +71,9 @@ Inbound Email / Ticket / Document
     ┌──────▼──────┐
     │   ROUTER    │  quality ≥ 0.75 + support/billing/sales → AUTO
     └──────┬──────┘  else → HUMAN + Slack notification
-                    AUTO only when AUTO_SEND_ENABLED=true (default off);
-                    otherwise the item is HUMAN and marked "Would have been automatic"
+                    AUTO only when AUTO_SEND_ENABLED and OUTBOUND_SENDING_ENABLED
+                    are true (both default off) and there is a reply address;
+                    otherwise the item goes to a person
            │
     ┌──────┴──────┐
     │             │
@@ -83,14 +87,14 @@ Inbound Email / Ticket / Document
 ## Tech Stack
 
 ```
-Backend:      FastAPI + LangGraph 0.2.28 + SQLAlchemy async
+Backend:      FastAPI + Celery + LangGraph 0.6 (PostgreSQL checkpointer) + SQLAlchemy
 LLM:          Groq API: llama-3.3-70b-versatile (triage, research, draft agents),
               llama-3.1-8b-instant (quality scoring)
               Phi-3-mini 4-bit local fallback (quality scoring only)
 RAG:          FAISS + BM25 (rank_bm25) + Cohere reranking
 Embeddings:   all-MiniLM-L6-v2 (sentence-transformers, CPU; installed by the `ml` extra)
 Database:     PostgreSQL 15 (Docker)
-Cache:        Redis 7 (Docker)
+Queue/cache:  Redis 7 (Docker)
 Auth:         JWT (python-jose) + bcrypt (passlib 4.0.1)
 Frontend:     React + Vite + Tailwind + Framer Motion + Three.js + Recharts
 Observability: LangSmith
@@ -110,7 +114,7 @@ nexus/
 │   │   ├── agents/          # LangGraph pipeline
 │   │   │   ├── graph.py     # State machine + router + Slack notify
 │   │   │   ├── triage.py    # Agent 1: bind_tools classifier
-│   │   │   ├── context.py   # Agent 2: hybrid RAG (sender history helper not wired yet)
+│   │   │   ├── context.py   # Agent 2: hybrid RAG + sender history
 │   │   │   ├── research.py  # Agent 3: fact extraction
 │   │   │   ├── draft.py     # Agent 4: KB-grounded writer
 │   │   │   ├── quality.py   # Agent 5: scorer + retry loop
@@ -123,7 +127,8 @@ nexus/
 │   │   │   └── slack_service.py   # Human review notifications
 │   │   ├── db.py            # SQLAlchemy models
 │   │   ├── auth.py          # JWT helpers
-│   │   └── main.py          # FastAPI app + Gmail scheduler lifespan
+│   │   ├── worker.py        # Celery tasks and schedule
+│   │   └── main.py          # FastAPI app
 │   ├── Dockerfile
 │   └── pyproject.toml
 ├── frontend/
@@ -174,7 +179,8 @@ WEBHOOK_DEFAULT_BUSINESS_ID=your_business_uuid
 GMAIL_USER=your@gmail.com
 GMAIL_APP_PASSWORD=your_app_password    # Google Account → 2FA → App Passwords
 SLACK_WEBHOOK_URL=https://hooks.slack.com/...  # optional
-AUTO_SEND_ENABLED=false                          # true allows automatic replies; off by default
+OUTBOUND_SENDING_ENABLED=false                   # true allows any e-mail to be sent; off by default
+AUTO_SEND_ENABLED=false                          # true also allows replies without a person
 AUTO_LEARN_ENABLED=false                         # true adds approved answers, with the customer's message, to the knowledge base
 SECRET_KEY=                               # 32+ random characters
 WEBHOOK_SECRET=                           # 32+ random characters
@@ -203,6 +209,17 @@ uv pip install -e ".[ml,dev]"
 alembic upgrade head
 uvicorn src.main:app --host 0.0.0.0 --port 8002 --reload
 ```
+
+Messages are processed by a worker, so start it and the scheduler in two more terminals
+(in `backend`, same environment). Without the worker, items stay "queued".
+
+```bash
+celery -A src.worker worker --loglevel=info
+celery -A src.worker beat --loglevel=info      # exactly one
+```
+
+With Docker Compose the `worker` and `scheduler` services do this; run the migrations once
+with `docker compose run --rm backend alembic upgrade head`.
 
 ### 5. Run frontend
 
@@ -268,7 +285,11 @@ throwaway one. Frontend tests: `cd frontend && npm test`.
 ```
 POST /auth/register          — create account
 POST /auth/login             — JWT token (24h)
-POST /api/stream/process     — SSE streaming pipeline
+POST /api/stream/process     — save a message and stream its progress (SSE)
+GET  /api/stream/{item_id}   — follow an item again (?after=<event id>)
+PATCH /api/items/{id}        — approve / edit / reject a draft
+POST /api/items/{id}/retry   — queue a failed item again
+POST /api/items/{id}/delivery — send a held, failed or unclear reply, or mark it sent
 POST /api/businesses/{id}/kb          — add KB document
 POST /api/businesses/{id}/kb/crawl    — crawl URL into KB
 POST /api/gmail/connect      — connect Gmail inbox
@@ -288,7 +309,7 @@ POST /webhook/generic/{id}   — ingest from any webhook source (signed)
 4. Add to `.env` as `GMAIL_APP_PASSWORD`
 5. Connect via the GMAIL tab in the dashboard
 
-The system polls every 5 minutes (configurable) and only processes emails from your whitelist — other emails are untouched.
+The scheduler polls every 5 minutes and only processes emails whose From address is exactly on the allow-list (`ALLOWED_SENDERS` in `services/gmail_service.py`); other emails are untouched. This is a filter, not proof of who wrote: a From header can be forged. An email is marked read only after it is saved.
 
 ---
 

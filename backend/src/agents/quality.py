@@ -8,6 +8,7 @@ import json
 import logging
 import time
 
+from src.agents.errors import raise_if_temporary
 from src.agents.state import AgentState
 from src.agents.llm_client import llm_call
 
@@ -109,6 +110,7 @@ def quality_agent(state: AgentState) -> AgentState:
             state["retry_count"] = retry + 1
 
     except Exception as e:
+        raise_if_temporary(e)
         logger.error(f"[QUALITY] error: {e}")
         state["quality_score"]    = 0.0
         state["quality_critique"] = f"Quality check error: {e}"

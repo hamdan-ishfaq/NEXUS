@@ -7,6 +7,7 @@ PUT  /api/gmail/settings        — update auto-reply toggle
 POST /api/gmail/test-send       — send a test email
 """
 from __future__ import annotations
+import asyncio
 import logging
 import os
 from datetime import datetime, timezone
@@ -16,6 +17,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import get_current_user, require_member
+from src.config import get_settings
 from src.db import User, get_db
 import json
 import redis as _redis
@@ -188,15 +190,12 @@ async def test_send(
     body:        TestSendRequest,
     gmail_business: str = Depends(require_gmail_member),
 ):
-    from src.services.gmail_service import send_reply
+    from src.services.gmail_service import SendError, send_email
 
-    success = send_reply(
-        to_email = body.to_email,
-        subject  = body.subject,
-        body     = body.body,
-    )
-
-    if success:
-        return {"status": "sent", "to": body.to_email}
-    else:
-        raise HTTPException(status_code=500, detail="Failed to send email — check GMAIL credentials in .env")
+    if not get_settings().outbound_sending_enabled:
+        raise HTTPException(status_code=409, detail="Sending is switched off")
+    try:
+        await asyncio.to_thread(send_email, body.to_email, body.subject, body.body)
+    except SendError as error:
+        raise HTTPException(status_code=502, detail=str(error))
+    return {"status": "sent", "to": body.to_email}
