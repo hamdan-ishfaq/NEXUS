@@ -16,79 +16,41 @@ from src.agents.context import context_agent
 from src.agents.research import research_agent
 from src.agents.draft   import draft_agent
 from src.agents.quality import quality_agent, should_retry
+from src.agents.routing import AUTO, HUMAN, WOULD_AUTO_PREFIX, auto_send_enabled, decide_route
+from src.services.slack_service import notify_human_review
 
 logger = logging.getLogger(__name__)
 
 
 def router_node(state: AgentState) -> AgentState:
     """
-    Final routing decision.
-    AUTO-HANDLE: quality passed + category is templatable
-    HUMAN REVIEW: everything else
+    Final routing decision (rules live in src.agents.routing.decide_route).
+    AUTO: only when automatic sending is enabled and the rules allow it.
+    HUMAN: everything else. Slack is notified for human review only.
     """
     state["current_agent"] = "router"
 
-    score      = state.get("quality_score", 0.0)
-    retries    = state.get("retry_count", 0)
-    category   = state.get("category", "unknown")
-    max_retries = 2
+    route, reason = decide_route(state)
 
-    # Force human if quality never passed after max retries
-    if retries >= max_retries and score < 0.75:
-        state["route"]        = "human"
-        state["route_reason"] = f"Quality score {score:.2f} after {retries} retries — escalating to human review"
-    try:
-        from src.services.slack_service import notify_human_review
-        notify_human_review(
-            item_id=state.get("item_id", "unknown"),
-            category=state.get("category", "unknown"),
-            quality_score=state.get("quality_score", 0),
-            original_text=state.get("original_text", ""),
-            route_reason=state.get("route_reason", ""),
-        )
-    except Exception:
-        pass
-    return state
+    if route == AUTO and not auto_send_enabled():
+        route = HUMAN
+        reason = f"{WOULD_AUTO_PREFIX}: {reason}"
 
-    # Document mode always goes to human (needs human sign-off)
-    if state.get("research_mode") == "document":
-        state["route"]        = "human"
-        state["route_reason"] = "Document extraction — human review required for accuracy"
-    try:
-        from src.services.slack_service import notify_human_review
-        notify_human_review(
-            item_id=state.get("item_id", "unknown"),
-            category=state.get("category", "unknown"),
-            quality_score=state.get("quality_score", 0),
-            original_text=state.get("original_text", ""),
-            route_reason=state.get("route_reason", ""),
-        )
-    except Exception:
-        pass
-    return state
+    state["route"]        = route
+    state["route_reason"] = reason
 
-    # High confidence + known category → auto-handle
-    auto_categories = {"support", "billing", "sales"}
-    if score >= 0.75 and category in auto_categories:
-        state["route"]        = "auto"
-        state["route_reason"] = f"Quality score {score:.2f} — auto-handled"
-        return state
+    if route == HUMAN:
+        try:
+            notify_human_review(
+                item_id=state.get("item_id", "unknown"),
+                category=state.get("category") or "unknown",
+                quality_score=state.get("quality_score") or 0,
+                original_text=state.get("original_text", ""),
+                route_reason=reason,
+            )
+        except Exception:
+            logger.exception("[ROUTER] Slack notification failed for item_id=%s", state.get("item_id"))
 
-    # Everything else → human
-    state["route"]        = "human"
-    state["route_reason"] = f"Category '{category}' or score {score:.2f} below threshold — queued for human review"
-    # Slack notification for human review
-    try:
-        from src.services.slack_service import notify_human_review
-        notify_human_review(
-            item_id=state.get("item_id", "unknown"),
-            category=state.get("category", "unknown"),
-            quality_score=state.get("quality_score", 0),
-            original_text=state.get("original_text", ""),
-            route_reason=state.get("route_reason", ""),
-        )
-    except Exception as _se:
-        pass
     return state
 
 

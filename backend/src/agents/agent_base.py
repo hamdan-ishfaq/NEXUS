@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +53,7 @@ def run_agent_loop(
     This is what makes each node genuinely agentic — the LLM
     autonomously decides which tools to call and when to stop.
     """
-    from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage, AIMessage
+    from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
     llm_with_tools = get_groq_llm(tools) if tools else get_groq_llm()
 

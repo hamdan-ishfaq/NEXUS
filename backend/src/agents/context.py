@@ -12,7 +12,13 @@ Pipeline:
 """
 from __future__ import annotations
 import logging
-import psycopg2, os
+import os
+import time
+from pathlib import Path
+
+import psycopg2
+
+from src.agents.state import AgentState
 
 def get_sender_history(sender_email: str, business_id: str, limit: int = 5) -> str:
     """Fetch previous items from same sender for conversation memory."""
@@ -41,15 +47,9 @@ def get_sender_history(sender_email: str, business_id: str, limit: int = 5) -> s
             history += f"  NEXUS replied: {str(draft)[:200]}...\n\n"
         history += "=== END CUSTOMER HISTORY ===\n"
         return history
-    except Exception as e:
+    except Exception:
         return ""
 
-
-import os
-import time
-from pathlib import Path
-
-from src.agents.state import AgentState
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +98,7 @@ def _hybrid_search(query: str, business_id: str, k: int = 5) -> list[dict]:
     if bm25_path.exists():
         try:
             import pickle
-            from rank_bm25 import BM25Okapi
+            from rank_bm25 import BM25Okapi  # noqa: F401  # fails fast when rank_bm25 is missing
 
             with open(bm25_path, "rb") as f:
                 bm25_data = pickle.load(f)

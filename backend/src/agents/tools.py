@@ -7,7 +7,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-from typing import Optional
 
 from langchain_core.tools import tool
 
@@ -27,7 +26,6 @@ def search_kb(query: str, business_id: str) -> str:
     """
     try:
         from pathlib import Path
-        import pickle, numpy as np
 
         kb_base = os.getenv("KB_BASE_PATH", "/app/data/kb")
         index_path = Path(kb_base) / business_id / "faiss_index"
@@ -167,10 +165,14 @@ def extract_entities(text: str) -> str:
             emails = re.findall(r'\b[\w.+-]+@[\w-]+\.\w+\b', text)
             amounts = re.findall(r'\$[\d,]+(?:\.\d{2})?', text)
             dates = re.findall(r'\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b', text)
-            if orders:  entities['order_numbers'] = orders
-            if emails:  entities['emails'] = emails
-            if amounts: entities['amounts'] = amounts
-            if dates:   entities['dates'] = dates
+            if orders:
+                entities['order_numbers'] = orders
+            if emails:
+                entities['emails'] = emails
+            if amounts:
+                entities['amounts'] = amounts
+            if dates:
+                entities['dates'] = dates
             return str(entities) if entities else "No specific entities detected."
 
         doc = nlp(text[:1000])
@@ -267,9 +269,9 @@ def analyze_sentiment(text: str) -> str:
         signals = [s for s in angry if s in text_lower]
         return f"ANGRY — signals: {', '.join(signals)}. Use empathetic, apologetic tone. Escalate if unresolved."
     elif neg_count > pos_count:
-        return f"NEGATIVE — customer is frustrated. Use empathetic tone, acknowledge the issue first."
+        return "NEGATIVE — customer is frustrated. Use empathetic tone, acknowledge the issue first."
     elif pos_count > neg_count:
-        return f"POSITIVE — customer is satisfied or enthusiastic. Match their energy."
+        return "POSITIVE — customer is satisfied or enthusiastic. Match their energy."
     else:
         return "NEUTRAL — standard professional tone appropriate."
 

@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     # App
     environment: str = "development"
 
+    # Automatic sending. OFF by default: while off, nothing is sent automatically
+    # on any path (including Gmail); items that would have been automatic are
+    # routed to human review and marked "Would have been automatic".
+    auto_send_enabled: bool = False
+
     @property
     def origins_list(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]

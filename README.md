@@ -1,8 +1,8 @@
 # NEXUS — Autonomous Inbound Processing
 
-> A production-grade AI system that reads your inbox, understands context, drafts responses, and either sends them automatically or escalates to human review — all without manual input.
+> An AI system that reads your inbox, understands context, drafts responses, and either sends them automatically or escalates to human review — all without manual input.
 
-![Pipeline](https://img.shields.io/badge/LangGraph-6--Agent%20Pipeline-blue)
+![Pipeline](https://img.shields.io/badge/LangGraph-5--Agent%20Pipeline-blue)
 ![RAG](https://img.shields.io/badge/RAG-BM25%20%2B%20FAISS%20%2B%20Cohere-green)
 ![Gmail](https://img.shields.io/badge/Gmail-IMAP%20%2B%20SMTP%20Auto--Reply-red)
 ![Stack](https://img.shields.io/badge/Stack-FastAPI%20%2B%20React%20%2B%20PostgreSQL-purple)
@@ -11,8 +11,8 @@
 
 ## What It Does
 
-NEXUS connects to a Gmail inbox, polls for new emails, runs each one through a 6-agent LangGraph pipeline, and either:
-- **Auto-replies** with a grounded, KB-cited response (quality ≥ 85%)
+NEXUS connects to a Gmail inbox, polls for new emails, runs each one through a 5-agent LangGraph pipeline, and either:
+- **Auto-replies** with a grounded, KB-cited response (quality score ≥ 0.75)
 - **Escalates to human review** with a Slack notification + approve/reject queue
 
 Every response is grounded in your knowledge base, cites specific policies, and references the customer's previous interaction history.
@@ -23,7 +23,7 @@ Every response is grounded in your knowledge base, cites specific policies, and 
 
 | Feature | Status |
 |--------|--------|
-| 6-agent LangGraph pipeline | ✅ |
+| 5-agent LangGraph pipeline | ✅ |
 | Hybrid BM25 + FAISS RAG + Cohere reranking | ✅ |
 | Gmail IMAP polling + SMTP auto-reply | ✅ |
 | Conversation memory (sender history) | ✅ |
@@ -66,8 +66,10 @@ Inbound Email / Ticket / Document
     └──────┬──────┘
            │
     ┌──────▼──────┐
-    │   ROUTER    │  quality ≥ 0.75 + known category → AUTO
+    │   ROUTER    │  quality ≥ 0.75 + support/billing/sales → AUTO
     └──────┬──────┘  else → HUMAN + Slack notification
+                    AUTO only when AUTO_SEND_ENABLED=true (default off);
+                    otherwise the item is HUMAN and marked "Would have been automatic"
            │
     ┌──────┴──────┐
     │             │
@@ -82,7 +84,9 @@ Inbound Email / Ticket / Document
 
 ```
 Backend:      FastAPI + LangGraph 0.2.28 + SQLAlchemy async
-LLM:          Groq API (llama-3.3-70b-versatile) → Phi-3 4-bit local fallback
+LLM:          Groq API: llama-3.3-70b-versatile (triage, research, draft agents),
+              llama-3.1-8b-instant (quality scoring)
+              Phi-3-mini 4-bit local fallback (quality scoring only)
 RAG:          FAISS + BM25 (rank_bm25) + Cohere reranking
 Embeddings:   all-MiniLM-L6-v2 (sentence-transformers, CPU)
 Database:     PostgreSQL 15 (Docker)
@@ -170,6 +174,7 @@ WEBHOOK_DEFAULT_BUSINESS_ID=your_business_uuid
 GMAIL_USER=your@gmail.com
 GMAIL_APP_PASSWORD=your_app_password    # Google Account → 2FA → App Passwords
 SLACK_WEBHOOK_URL=https://hooks.slack.com/...  # optional
+AUTO_SEND_ENABLED=false                          # true allows automatic replies; off by default
 SECRET_KEY=your_jwt_secret
 ```
 

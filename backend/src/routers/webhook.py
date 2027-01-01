@@ -9,9 +9,6 @@ All routes feed into the same pipeline as manual submissions.
 The webhook secret prevents unauthorized POSTs.
 """
 from __future__ import annotations
-import hashlib
-import hmac
-import json
 import logging
 import os
 import uuid
@@ -20,9 +17,8 @@ from datetime import datetime
 from fastapi import APIRouter, Form, Header, HTTPException, Request, BackgroundTasks
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import select
 
-from src.db import AsyncSessionLocal, Item, ItemType, ItemStatus, Business
+from src.db import AsyncSessionLocal, Item, ItemType, ItemStatus
 
 logger = logging.getLogger(__name__)
 

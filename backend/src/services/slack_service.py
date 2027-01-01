@@ -1,7 +1,8 @@
 """
 Slack Service — notify when items need human review.
 """
-import logging, os
+import logging
+import os
 import httpx
 
 logger = logging.getLogger(__name__)

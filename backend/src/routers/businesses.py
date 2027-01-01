@@ -9,7 +9,6 @@ DELETE /api/businesses/{id}/kb/{doc_id} — remove a KB doc
 
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -102,7 +101,8 @@ async def add_kb_doc(business_id: str, body: AddKBDocRequest):
         if not biz:
             raise HTTPException(status_code=404, detail="Business not found")
 
-        import asyncio, os
+        import asyncio
+        import os
         from pathlib import Path
         from src.services.kb_service import build_index
 

@@ -127,11 +127,21 @@ export default function PipelineCard({ item, onApprove, onReject }) {
                 Q: <span className="text-green">{(item.quality_score * 100).toFixed(0)}%</span>
               </span>
             )}
-            {item.route && (
+            {(isAuto || isHuman) && (
               <span className="font-mono text-[9px] text-muted2 ml-auto">
-                → <span className={item.route === 'auto' ? 'text-green' : 'text-amber'}>{item.route.toUpperCase()}</span>
+                → <span className={isAuto ? 'text-green' : 'text-amber'}>{isAuto ? 'AUTO' : 'HUMAN'}</span>
               </span>
             )}
+          </div>
+        )}
+
+        {/* Would-have-been-automatic record: automatic sending is off, so a person decides */}
+        {isHuman && item.would_have_been_automatic && (
+          <div className="mb-4 rounded-lg border border-cyan/30 bg-cyan/5 p-3">
+            <p className="font-mono text-[9px] tracking-widest text-cyan mb-1">WOULD HAVE BEEN AUTOMATIC</p>
+            <p className="text-xs text-muted2 leading-relaxed">
+              {(item.route || '').replace(/^Would have been automatic:\s*/, '')}
+            </p>
           </div>
         )}
 

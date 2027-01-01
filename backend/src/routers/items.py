@@ -12,10 +12,11 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import select, update
+from sqlalchemy import select
 
-from src.db import AsyncSessionLocal, Item, AgentTrace
+from src.db import AsyncSessionLocal, Item
 from src.agents.graph import run_pipeline
+from src.agents.routing import flagged_would_auto
 
 router = APIRouter(prefix="/api/items", tags=["items"])
 
@@ -35,7 +36,8 @@ class ItemResponse(BaseModel):
     item_type: str
     original_text: str
     status: str
-    route: Optional[str]
+    route: Optional[str]                 # the stored route reason (human-readable)
+    would_have_been_automatic: bool = False
     category: Optional[str]
     urgency: Optional[int]
     draft_response: Optional[str]
@@ -59,6 +61,7 @@ def _row_to_response(row: Item) -> ItemResponse:
         original_text=row.original_text,
         status=row.status.value if hasattr(row.status, "value") else str(row.status),
         route=row.route_reason,
+        would_have_been_automatic=flagged_would_auto(row.route_reason),
         category=row.category.value if row.category else None,
         urgency=row.urgency,
         draft_response=row.draft_response,
@@ -98,7 +101,7 @@ async def submit_item(body: SubmitItemRequest):
             urgency=result.get("urgency"),
             draft_response=result.get("draft_response"),
             quality_score=result.get("quality_score"),
-            route_reason=route,
+            route_reason=result.get("route_reason"),
         )
         session.add(item)
 
@@ -157,7 +160,8 @@ async def review_item(item_id: str, body: ApproveRequest):
                 learn_path = os.path.join(kb_dir, f"approved_{row.id}.txt")
                 with open(learn_path, "w") as f:
                     f.write(f"Q: {row.original_text[:500]}\nA: {row.draft_response}\n")
-                import asyncio, logging
+                import asyncio
+                import logging
                 loop = asyncio.get_event_loop()
                 loop.run_in_executor(None, build_index, str(row.business_id), kb_dir)
                 logging.getLogger(__name__).info(f"[AUTOLEARN] Saved approved item {row.id} to KB")

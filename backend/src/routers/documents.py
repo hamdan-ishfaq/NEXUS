@@ -5,8 +5,6 @@ POST /api/documents/upload  — upload PDF, extract text, run pipeline in docume
 
 import uuid
 import asyncio
-from pathlib import Path
-import os
 
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 from fastapi.responses import StreamingResponse

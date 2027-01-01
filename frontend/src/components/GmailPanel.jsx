@@ -147,7 +147,7 @@ export default function GmailPanel({ businessId }) {
           <div>
             <p className="font-mono text-[9px] text-text">Auto-Reply</p>
             <p className="font-mono text-[8px] text-muted mt-0.5">
-              Send draft when quality ≥ 85% and route = auto
+              Send draft when automatic sending is enabled, quality ≥ 85% and route = auto
             </p>
           </div>
           <button onClick={toggleAutoReply}

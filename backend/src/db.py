@@ -5,7 +5,7 @@ from typing import AsyncGenerator
 
 from sqlalchemy import (
     Column, String, Text, Enum, TIMESTAMP, ForeignKey,
-    Integer, Float, JSON, Boolean
+    Integer, Float, JSON
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.ext.asyncio import (

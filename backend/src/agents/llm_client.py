@@ -1,4 +1,3 @@
-import re
 """
 LLM client — Gemini 2.0 Flash (primary) → local Phi-3 4-bit (fallback)
 
@@ -10,6 +9,7 @@ Fixes applied vs previous version:
 """
 
 import json
+import re
 import logging
 import os
 from typing import Literal
