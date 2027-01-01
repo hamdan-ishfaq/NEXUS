@@ -25,6 +25,22 @@ MAX_BODY = 1024 * 1024                  # 1 MB for normal requests
 MAX_UPLOAD = 11 * 1024 * 1024           # PDF upload (10 MB file) and inbound email
 _LARGE_PREFIXES = ("/api/documents/upload", "/webhook/sendgrid/", "/webhook/mailgun/")
 _SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+_SHARE_TOKEN = re.compile(r"(/api/share/(?:view|revoke)/)[^/?\s]+")
+
+
+class HideShareTokens(logging.Filter):
+    """Uvicorn's access log prints the path; a share token in it is a working link."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                _SHARE_TOKEN.sub(r"\1[token]", a) if isinstance(a, str) else a
+                for a in record.args
+            )
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(HideShareTokens())
 
 
 def _error(request: Request, status: int, detail: str, headers=None) -> JSONResponse:
