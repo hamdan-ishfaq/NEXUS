@@ -16,13 +16,15 @@ import os
 import uuid
 from email.parser import HeaderParser
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agents.context import sender_address
 from src.auth import get_business_access
-from src.db import Business, ItemType
+from src.db import Business, Item, ItemAction, ItemType, Outbox, get_db
 from src.services.intake import external_key, save_item
 from src.webhook_auth import (
     mark_received, require_business, verify_generic, verify_mailgun, verify_sendgrid,
@@ -224,6 +226,49 @@ async def generic_webhook(
         message_id=body.message_id, sender=body.sender, subject=body.subject,
         item_type=body.item_type,
     )
+
+
+# ---------------------------------------------------------------------------
+# Where an item stands, for the system that sent it
+# POST /webhook/generic/{business_id}/status
+# ---------------------------------------------------------------------------
+
+class StatusRequest(BaseModel):
+    item_id: uuid.UUID
+
+
+@router.post("/generic/{business_id}/status", dependencies=[Depends(verify_generic)])
+async def generic_status(
+    body:             StatusRequest,
+    business_id:      str = Depends(require_business),
+    db:               AsyncSession = Depends(get_db),
+):
+    """
+    Read only, signed like the generic webhook. It lets an automation wait for the result
+    without a login, which could also approve. No message text, draft or address is returned.
+    """
+    item = (await db.execute(select(Item).where(
+        Item.id == body.item_id, Item.business_id == uuid.UUID(business_id)
+    ))).scalar_one_or_none()
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    actions = (await db.execute(
+        select(ItemAction.tool, ItemAction.status).where(ItemAction.item_id == item.id)
+        .order_by(ItemAction.created_at, ItemAction.id)
+    )).all()
+    delivery = (await db.execute(
+        select(Outbox.status).where(Outbox.item_id == item.id)
+    )).scalar_one_or_none()
+    return {
+        "item_id": str(item.id),
+        "status": item.status.value,
+        "category": item.category.value if item.category else None,
+        "urgency": item.urgency,
+        "route_reason": item.route_reason,
+        "delivery": delivery,
+        "actions": [{"tool": tool, "status": status} for tool, status in actions],
+        "processing_error": item.processing_error,
+    }
 
 
 # ---------------------------------------------------------------------------

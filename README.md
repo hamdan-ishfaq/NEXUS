@@ -311,10 +311,17 @@ DATABASE_URL=... REDIS_URL=... PYTHON=../backend/.venv/bin/python npm run e2e
 
 ---
 
+## n8n
+
+An importable workflow sends a message from a mailbox or form to NEXUS, waits for the result
+and notifies a person. It cannot approve anything: [integrations/n8n](integrations/n8n/README.md).
+
+---
+
 ## Security
 
 - Every route needs a login and membership of the business it touches, except `/health*`,
-  register, login, share links and signed webhooks. A test fails when a new route is not covered.
+  register, login, share links and signed webhooks (including the signed status route). A test fails when a new route is not covered.
 - Another business's data answers 404.
 - Login and register are rate limited in Redis.
 - Webhooks: generic uses HMAC-SHA256 over timestamp, business ID and body with a key per
@@ -347,6 +354,7 @@ POST /api/gmail/poll         — manual poll trigger
 GET  /api/analytics/{id}     — category/quality/volume metrics
 GET  /api/share/view/{token} — public dashboard (no auth)
 POST /webhook/generic/{id}   — ingest from any webhook source (signed)
+POST /webhook/generic/{id}/status — where an item stands (signed, read only)
 ```
 
 ---
