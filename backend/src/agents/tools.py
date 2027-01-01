@@ -75,10 +75,7 @@ def web_search(query: str) -> str:
     Returns top 3 search results with snippets.
     """
     try:
-        try:
-            from ddgs import DDGS
-        except ImportError:
-            from duckduckgo_search import DDGS
+        from ddgs import DDGS
         with DDGS() as ddgs:
             results = list(ddgs.text(query, max_results=3))
         if not results:
