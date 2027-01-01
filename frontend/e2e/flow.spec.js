@@ -97,7 +97,8 @@ test('one click opens a private demo with a message being worked on', async ({ p
   await expect(tour).toContainText('Step 4 of 5')
   await expect(page.getByText('Charges: $49.99, $49.99.', { exact: false })).toBeVisible()
   await page.getByRole('checkbox', { name: /Refund order/ }).check()
-  await page.screenshot({ path: 'test-results/demo.png', fullPage: true })
+  // For the README: the tour bar would cover the buttons in a picture of the whole page.
+  await page.screenshot({ path: 'test-results/demo.png', fullPage: true, style: '[aria-label="Guided tour"] { visibility: hidden }' })
   await page.getByRole('button', { name: 'Approve reply and action' }).click()
   await expect(page.getByText('Approved, sending is switched off')).toBeVisible()
   await expect(page.getByText('Refunded $49.99 for order 4521', { exact: false })).toBeVisible({ timeout: 20000 })
