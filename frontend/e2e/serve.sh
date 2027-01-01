@@ -18,12 +18,14 @@ export AUTO_SEND_ENABLED=false OUTBOUND_SENDING_ENABLED=false
 PYTHON="${PYTHON:-python}"
 cd ../backend
 export PYTHONPATH="$PWD:$PWD/tests"
+# The worker and scheduler log to stderr: Playwright stops reading stdout once they are
+# ready, and a worker that cannot write its log stops working.
 case "$1" in
   api)
     "$PYTHON" -m alembic upgrade head
     exec "$PYTHON" -m uvicorn demo_api:app --port "${E2E_API_PORT:-8002}" ;;
-  worker) exec "$PYTHON" -m celery -A demo_worker worker --pool=threads --concurrency=1 --loglevel=info ;;
-  scheduler) exec "$PYTHON" -m celery -A src.worker beat --loglevel=info -s "${TMPDIR:-/tmp}/nexus-e2e-beat" ;;
+  worker) exec "$PYTHON" -m celery -A demo_worker worker --pool=threads --concurrency=1 --loglevel=info 1>&2 ;;
+  scheduler) exec "$PYTHON" -m celery -A src.worker beat --loglevel=info -s "${TMPDIR:-/tmp}/nexus-e2e-beat" 1>&2 ;;
   web)
     cd ../frontend
     export API_URL="http://127.0.0.1:${E2E_API_PORT:-8002}"

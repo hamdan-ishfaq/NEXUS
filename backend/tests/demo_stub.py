@@ -14,10 +14,10 @@ import re
 import time
 import zlib
 
-from langchain_community import embeddings
 from langchain_core.embeddings import Embeddings
 
 from src.agents import draft, quality, research, triage
+from src.services import embeddings
 
 STEP_SECONDS = float(os.getenv("STUB_STEP_SECONDS", "0.4"))
 TOPICS = (
@@ -102,7 +102,7 @@ def llm_call(messages, model_tier="fast"):
 
 
 def install():
-    embeddings.HuggingFaceEmbeddings = HashedEmbeddings
+    embeddings.get_embeddings = HashedEmbeddings
     os.environ.pop("COHERE_API_KEY", None)
     for module in (triage, research, draft):
         module.run_agent_loop = run_agent_loop
