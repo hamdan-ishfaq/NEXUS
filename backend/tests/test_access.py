@@ -33,6 +33,8 @@ SIGNED = {
     ("POST", "/webhook/mailgun/{business_id}"): "verify_mailgun",
     ("POST", "/webhook/sendgrid/{business_id}"): "verify_sendgrid",
 }
+# Not a normal route: its own API key check, see test_mcp.py.
+OWN_KEY = {("WEBSOCKET", "/mcp")}
 # Logged in, but about the caller only, so there is no other business to try.
 OWN_ACCOUNT = {("GET", "/auth/me"), ("POST", "/api/businesses")}
 
@@ -46,9 +48,13 @@ CROSS = {
     ("PATCH", "/api/items/{item_id}"): {"json": {"action": "approve"}},
     ("POST", "/api/items/{item_id}/retry"): {},
     ("POST", "/api/items/{item_id}/delivery"): {"json": {"action": "send"}},
+    ("POST", "/api/items/{item_id}/actions/{action_id}"): {"json": {"action": "run"}},
     ("GET", "/api/stream/{item_id}"): {},
     ("GET", "/api/businesses/{business_id}"): {},
     ("GET", "/api/businesses/{business_id}/webhook-secret"): {},
+    ("GET", "/api/businesses/{business_id}/keys"): {},
+    ("POST", "/api/businesses/{business_id}/keys"): {"json": {"name": "k"}},
+    ("DELETE", "/api/businesses/{business_id}/keys/{key_id}"): {},
     ("GET", "/api/businesses/{business_id}/kb"): {},
     ("POST", "/api/businesses/{business_id}/kb"): {"json": {"title": "t", "content": "c"}},
     ("POST", "/api/businesses/{business_id}/kb/crawl"): {"json": {"url": "http://x.test"}},
@@ -84,7 +90,7 @@ def _routes(app):
 
 def test_every_route_is_protected_or_listed_public(client):
     for key, route in _routes(client.app):
-        if key in PUBLIC:
+        if key in PUBLIC | OWN_KEY:
             continue
         assert isinstance(route, APIRoute), f"{key} is not an API route and not listed"
         calls = set(_dependency_calls(route.dependant))
@@ -95,7 +101,7 @@ def test_every_route_is_protected_or_listed_public(client):
 
 
 def test_every_protected_route_has_a_cross_business_case(client):
-    protected = {key for key, _ in _routes(client.app)} - PUBLIC - set(SIGNED) - OWN_ACCOUNT
+    protected = {key for key, _ in _routes(client.app)} - PUBLIC - OWN_KEY - set(SIGNED) - OWN_ACCOUNT
     assert protected == set(CROSS)
 
 
@@ -114,7 +120,8 @@ PLACEHOLDERS = {"biz": str(uuid.uuid4()), "item": str(uuid.uuid4()),
 def _call(client, key, ids, headers=None):
     method, path = key
     path = (path.replace("{business_id}", ids["biz"]).replace("{item_id}", ids["item"])
-                .replace("{doc_id}", ids["doc"]).replace("{token}", ids["share"]))
+                .replace("{doc_id}", ids["doc"]).replace("{token}", ids["share"])
+                .replace("{action_id}", str(uuid.uuid4())).replace("{key_id}", str(uuid.uuid4())))
     kwargs = {k: v if k == "files" else _fill(v, ids) for k, v in CROSS.get(key, {}).items()}
     if "files" in kwargs:
         kwargs["files"] = {"file": ("a.pdf", b"%PDF-1.4", "application/pdf")}

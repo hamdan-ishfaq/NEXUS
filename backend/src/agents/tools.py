@@ -92,121 +92,30 @@ def web_search(query: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Tool 3 — Order lookup. No shop system is connected: these are invented orders, offered
-# only in demo mode (see order_tools), so a real customer is never told about them.
+# Tool 3 — Entity extraction (patterns)
 # ---------------------------------------------------------------------------
-
-_SAMPLE_ORDERS = {
-    "4521": {"order_id": "4521", "status": "delivered", "date": "2026-03-10",
-             "amount": 49.99, "product": "Pro Subscription", "charges": 2,
-             "note": "Duplicate charge detected on 2026-03-10 and 2026-03-11"},
-    "7823": {"order_id": "7823", "status": "refund_pending", "date": "2026-03-01",
-             "amount": 99.00, "product": "Enterprise Plan",
-             "note": "Refund initiated 2026-03-05, processing delayed"},
-    "1234": {"order_id": "1234", "status": "active", "date": "2026-02-15",
-             "amount": 19.99, "product": "Basic Subscription", "note": ""},
-}
-
-@tool
-def lookup_order(order_id: str) -> str:
-    """
-    Look up order details by order ID.
-    Use when the customer references a specific order number.
-    Returns order status, date, amount, and any relevant notes.
-    """
-    # Strip common prefixes like #4521 → 4521
-    clean_id = re.sub(r'[^0-9a-zA-Z]', '', order_id)
-
-    order = _SAMPLE_ORDERS.get(clean_id)
-    if not order:
-        return f"Order #{clean_id} not found in system. Customer may need to verify the order number."
-
-    return (
-        f"Order #{order['order_id']}\n"
-        f"Product: {order['product']}\n"
-        f"Status: {order['status']}\n"
-        f"Date: {order['date']}\n"
-        f"Amount: ${order['amount']}\n"
-        f"Notes: {order['note'] or 'None'}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Tool 4 — Entity Extraction (spaCy NER)
-# ---------------------------------------------------------------------------
-
-_nlp = None
-
-def _get_nlp():
-    global _nlp
-    if _nlp is None:
-        try:
-            import spacy
-            _nlp = spacy.load("en_core_web_sm")
-        except Exception as e:
-            logger.warning(f"[TOOL:extract_entities] spaCy load failed: {e}")
-            _nlp = False
-    return _nlp
-
 
 @tool
 def extract_entities(text: str) -> str:
     """
-    Extract named entities from text: people, organizations, dates,
-    money amounts, order numbers, and other key information.
-    Use to identify what the customer is specifically referencing.
+    Find the order numbers, e-mail addresses, money amounts and dates in a text.
     """
-    try:
-        nlp = _get_nlp()
-        if not nlp:
-            # Fallback: regex extraction
-            entities = {}
-            orders = re.findall(r'(?:order|#)\s*#?(\d{3,})', text, re.IGNORECASE)
-            emails = re.findall(r'\b[\w.+-]+@[\w-]+\.\w+\b', text)
-            amounts = re.findall(r'\$[\d,]+(?:\.\d{2})?', text)
-            dates = re.findall(r'\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b', text)
-            if orders:
-                entities['order_numbers'] = orders
-            if emails:
-                entities['emails'] = emails
-            if amounts:
-                entities['amounts'] = amounts
-            if dates:
-                entities['dates'] = dates
-            return str(entities) if entities else "No specific entities detected."
-
-        doc = nlp(text[:1000])
-        entities = {}
-        for ent in doc.ents:
-            label = ent.label_
-            if label not in entities:
-                entities[label] = []
-            if ent.text not in entities[label]:
-                entities[label].append(ent.text)
-
-        # Also extract order numbers via regex
-        orders = re.findall(r'(?:order|#)\s*#?(\d{3,})', text, re.IGNORECASE)
-        if orders:
-            entities['ORDER_NUMBERS'] = orders
-
-        if not entities:
-            return "No named entities found."
-
-        lines = []
-        for label, values in entities.items():
-            lines.append(f"{label}: {', '.join(str(v) for v in values)}")
-        return "\n".join(lines)
-
-    except Exception as e:
-        logger.error(f"[TOOL:extract_entities] {e}")
-        return f"Entity extraction failed: {e}"
+    patterns = {
+        "order_numbers": r"(?:order|#)\s*#?(\d{3,})",
+        "emails": r"\b[\w.+-]+@[\w-]+\.\w+\b",
+        "amounts": r"[$€£]\s?\d[\d,]*(?:\.\d{2})?",
+        "dates": r"\b(?:\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{2}-\d{2})\b",
+    }
+    found = {name: list(dict.fromkeys(re.findall(pattern, text, re.IGNORECASE)))
+             for name, pattern in patterns.items()}
+    found = {name: values for name, values in found.items() if values}
+    return str(found) if found else "No order numbers, e-mail addresses, amounts or dates."
 
 
 # ---------------------------------------------------------------------------
-# Tool 5 — Classify Urgency (structured, deterministic)
+# Tool 4 — Classify Urgency (structured, deterministic)
 # ---------------------------------------------------------------------------
 
-@tool
 def classify_urgency(text: str) -> str:
     """
     Classify the urgency level of a message based on linguistic signals.
@@ -242,10 +151,9 @@ def classify_urgency(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Tool 6 — Check Sentiment
+# Tool 5 — Check Sentiment
 # ---------------------------------------------------------------------------
 
-@tool
 def analyze_sentiment(text: str) -> str:
     """
     Analyze the emotional tone of a customer message.
@@ -279,11 +187,6 @@ def analyze_sentiment(text: str) -> str:
 # ---------------------------------------------------------------------------
 # Exports
 # ---------------------------------------------------------------------------
-
-def order_tools() -> list:
-    """The order lookup, only where its invented orders cannot mislead anyone."""
-    return [lookup_order] if get_settings().demo_mode else []
-
 
 def web_tools() -> list:
     """Web search sends words from the customer's message to a search engine, so it is opt-in."""

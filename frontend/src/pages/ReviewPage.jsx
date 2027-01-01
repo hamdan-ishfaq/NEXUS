@@ -8,6 +8,7 @@ import { PROCESSING } from '../lib/useStream'
 
 const needsCare = item => item.status === 'failed' || item.status === 'error'
   || ['failed', 'unclear'].includes(item.delivery?.status)
+  || item.actions?.some(action => ['failed', 'unclear'].includes(action.status))
 
 export default function ReviewPage({ items, listState, reload, selected, businessId, tour, handlers }) {
   const waiting = items.filter(i => i.status === 'pending_human')

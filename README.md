@@ -3,6 +3,7 @@
 > An AI system that reads your inbox, understands context, drafts responses, and either sends them automatically or escalates to human review — all without manual input.
 
 ![Pipeline](https://img.shields.io/badge/LangGraph-5--Agent%20Pipeline-blue)
+![MCP](https://img.shields.io/badge/MCP-client%20%2B%20server-black)
 ![RAG](https://img.shields.io/badge/RAG-BM25%20%2B%20FAISS%20%2B%20Cohere-green)
 ![Gmail](https://img.shields.io/badge/Gmail-IMAP%20%2B%20SMTP%20Auto--Reply-red)
 ![Stack](https://img.shields.io/badge/Stack-FastAPI%20%2B%20React%20%2B%20PostgreSQL-purple)
@@ -43,6 +44,9 @@ Drafts are written from your knowledge base, and the writer is asked to cite the
 |--------|--------|
 | 5-agent LangGraph pipeline | ✅ |
 | Hybrid BM25 + FAISS RAG (Cohere reranking when `COHERE_API_KEY` is set) | ✅ |
+| Agents use a business's own systems over MCP; refunds and other changes wait for a person ([docs/mcp.md](docs/mcp.md)) | ✅ |
+| NEXUS as an MCP server for Claude Desktop, Cursor and others | ✅ |
+| Evaluation with the real models ([docs/evaluation.md](docs/evaluation.md)) | ✅ |
 | Gmail IMAP polling + SMTP replies (off by default) | ✅ |
 | Background workers with checkpoints, retries and an outbox | ✅ |
 | Conversation memory (same sender, same business) | ✅ |
@@ -73,15 +77,15 @@ Inbound Email / Ticket / Document
     └──────┬──────┘  + earlier messages from the same sender
            │
     ┌──────▼──────┐
-    │  RESEARCH   │  lookup_order, web_search, entity extraction
-    └──────┬──────┘
+    │  RESEARCH   │  the business's own tools over MCP; may propose an action
+    └──────┬──────┘  skipped when the documents are enough
            │
     ┌──────▼──────┐
     │    DRAFT    │  KB-grounded response with customer history
     └──────┬──────┘
            │
     ┌──────▼──────┐
-    │   QUALITY   │  score 0-1, retry loop (max 2x with critique)
+    │   QUALITY   │  ready / rewrite (→ DRAFT) / fact missing (→ RESEARCH) / person
     └──────┬──────┘
            │
     ┌──────▼──────┐
@@ -104,9 +108,10 @@ Inbound Email / Ticket / Document
 
 ```
 Backend:      FastAPI + Celery + LangGraph 0.6 (PostgreSQL checkpointer) + SQLAlchemy
-LLM:          Groq API: openai/gpt-oss-120b (triage, research, draft agents; GROQ_MODEL),
-              openai/gpt-oss-20b (quality scoring; GROQ_FAST_MODEL)
-              Phi-3-mini 4-bit local fallback (quality scoring only)
+LLM:          Groq API: openai/gpt-oss-120b (research, draft; GROQ_MODEL),
+              openai/gpt-oss-20b (triage, quality; GROQ_FAST_MODEL)
+              qwen/qwen3.8-27b when one is at its limit (GROQ_BACKUP_MODEL)
+Tools:        Model Context Protocol, client and server (official Python SDK)
 RAG:          FAISS + BM25 (rank_bm25) + Cohere reranking
 Embeddings:   all-MiniLM-L6-v2 on ONNX Runtime (CPU)
 Database:     PostgreSQL 15 (Docker)
@@ -116,7 +121,6 @@ Frontend:     React + Vite + Tailwind
 Observability: LangSmith
 Email:        Gmail IMAP + SMTP (App Password)
 Notifications: Slack Incoming Webhooks
-GPU:          optional, Phi-3 fallback only (`ml` extra, docker-compose.gpu.yml)
 ```
 
 ---
@@ -129,18 +133,21 @@ nexus/
 │   ├── src/
 │   │   ├── agents/          # LangGraph pipeline
 │   │   │   ├── graph.py     # State machine + router + Slack notify
-│   │   │   ├── triage.py    # Agent 1: bind_tools classifier
+│   │   │   ├── triage.py    # Agent 1: category, urgency, needs a lookup?
 │   │   │   ├── context.py   # Agent 2: hybrid RAG + sender history
-│   │   │   ├── research.py  # Agent 3: fact extraction
+│   │   │   ├── research.py  # Agent 3: tool calls, proposed actions
 │   │   │   ├── draft.py     # Agent 4: KB-grounded writer
-│   │   │   ├── quality.py   # Agent 5: scorer + retry loop
-│   │   │   ├── tools.py     # 6 tools: search_kb, web_search, lookup_order...
+│   │   │   ├── quality.py   # Agent 5: verdict that steers the graph
+│   │   │   ├── tools.py     # built-in tools: search_kb, web_search
 │   │   │   └── state.py     # AgentState TypedDict
 │   │   ├── routers/         # FastAPI endpoints
 │   │   ├── services/
 │   │   │   ├── kb_service.py      # BM25 + FAISS indexing from saved KB documents
 │   │   │   ├── gmail_service.py   # IMAP poll + SMTP + whitelist
-│   │   │   └── slack_service.py   # Human review notifications
+│   │   │   ├── slack_service.py   # Human review notifications
+│   │   │   ├── tool_servers.py    # MCP client: the business's own systems
+│   │   │   └── actions.py         # Runs approved actions, at most once
+│   │   ├── mcp_server.py    # NEXUS as an MCP server at /mcp/
 │   │   ├── db.py            # SQLAlchemy models
 │   │   ├── auth.py          # JWT helpers
 │   │   ├── worker.py        # Celery tasks and schedule
@@ -175,9 +182,9 @@ nexus/
 - Python 3.10+
 - Node 20+
 - Docker + Docker Compose
-- Groq API key (free at console.groq.com — 100k tokens/day)
+- Groq API key (free at console.groq.com; limits are per model and day)
 
-### Quick start with Docker (no GPU needed)
+### Quick start with Docker
 
 ```bash
 cp backend/.env.example backend/.env   # add GROQ_API_KEY
@@ -236,7 +243,7 @@ docker compose up -d db cache
 cd backend
 python -m venv .venv && source .venv/bin/activate
 pip install uv
-uv pip install -e ".[dev]"      # add ml for the local Phi-3 fallback (several GB)
+uv pip install -e ".[dev]"
 alembic upgrade head
 uvicorn src.main:app --host 0.0.0.0 --port 8002 --reload
 ```

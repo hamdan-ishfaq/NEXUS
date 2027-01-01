@@ -14,14 +14,14 @@ from the providers' pages in January 2027; check them again before relying on th
 | Render free: no free background worker is listed | The API runs the jobs and the schedule itself (`RUN_JOBS_IN_API=true`). | same |
 | Neon free: 100 CU-hours a month (400 hours at 0.25 CU), 1 GB, sleeps after 5 idle minutes | `SWEEP_SECONDS=900` lets it sleep. Do not use an "uptime pinger" that calls `/health/ready`. | [Neon plans](https://neon.com/docs/introduction/plans) |
 | Upstash free: 500,000 commands a month | Enough for demo mode. **Not enough for a separate Celery worker** (see "Paying"). | [Upstash pricing](https://upstash.com/docs/redis/overall/pricing) |
-| Groq: request and token limits per minute and day | A message costs several model calls. See your account's limits page. | [Groq limits](https://console.groq.com/docs/rate-limits) |
+| Groq free: 100 requests a day per model on the key we tested (January 2027) | A message takes 3 to 6 requests, so about 25 messages a day, a few more with the backup model. Another project on the same Groq account shares this limit. | [Groq limits](https://console.groq.com/docs/rate-limits) |
 | Vercel Hobby: personal, non-commercial use only | For client work you need Pro ($20 per user and month). | [Vercel terms](https://vercel.com/legal/terms), [Hobby plan](https://vercel.com/docs/plans/hobby) |
 
 Cost of this setup: **0 USD a month**.
 
 `DEMO_MODE=true` in `render.yaml` adds an "Open the demo" button: each visitor gets a private
 workspace with a sample message, no account needed, and it is deleted after a day. While it is
-on, every workspace may send 10 messages in 24 hours and all of them together 150
+on, every workspace may send 10 messages in 24 hours and all of them together 25
 (`DEMO_MESSAGES_PER_WORKSPACE`, `DEMO_MESSAGES_TOTAL`), so strangers cannot use up your Groq
 quota. Set it to `false` for real use; then there are no limits, and anyone who finds the
 address can still register.

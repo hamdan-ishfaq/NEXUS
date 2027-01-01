@@ -1,19 +1,14 @@
 # One image for the API, the worker, the scheduler and the migration step.
-# CPU only. EXTRAS="[ml]" adds the local fallback model (torch with CUDA,
-# several GB); docker-compose.gpu.yml does that.
+# CPU only.
 ARG PYTHON_IMAGE=python:3.11-slim-bookworm
 
 # ── Dependencies ─────────────────────────────────────────────────────────
 FROM ${PYTHON_IMAGE} AS deps
-ARG EXTRAS=""
 WORKDIR /build
-COPY pyproject.toml .
-RUN python -m venv /opt/venv \
- && python -c "import tomllib, os; p = tomllib.load(open('pyproject.toml', 'rb'))['project']; \
-extra = os.environ['EXTRAS'].strip('[]'); \
-print('\n'.join(p['dependencies'] + (p['optional-dependencies'][extra] if extra else [])))" > requirements.txt \
- && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt \
- && /opt/venv/bin/pip uninstall -y pip
+COPY requirements.lock .
+RUN pip install --no-cache-dir uv \
+ && python -m venv --without-pip /opt/venv \
+ && uv pip install --no-cache --python /opt/venv/bin/python -r requirements.lock
 
 # ── Embedding model (src/services/embeddings.py has the same revision) ───
 FROM ${PYTHON_IMAGE} AS model

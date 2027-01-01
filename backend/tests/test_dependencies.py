@@ -9,10 +9,6 @@ from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
 
-# Imported inside functions and installed only with the optional "ml" extra
-# (local model and spaCy). The code works without them.
-ML_ONLY = {"torch", "transformers", "spacy"}
-
 
 def _imported_modules() -> set[str]:
     """Top-level names of every third-party import, including inside functions."""
@@ -42,20 +38,14 @@ def test_every_import_is_a_declared_core_dependency():
     declared_modules = {"starlette"}
     providers = metadata.packages_distributions()
     missing = []
-    for module in sorted(_imported_modules() - ML_ONLY - declared_modules):
+    for module in sorted(_imported_modules() - declared_modules):
         distributions = {_normalise(d) for d in providers.get(module, [])}
         if not distributions & declared or importlib.util.find_spec(module) is None:
             missing.append(module)
     assert missing == []
 
 
-def test_ml_exceptions_are_still_imported():
-    assert ML_ONLY <= _imported_modules()
-
-
-def test_llm_clients_build_without_network(monkeypatch):
-    from langchain_core.tools import tool
-    from openai import OpenAI
+def test_llm_client_builds_without_network(monkeypatch):
 
     from src.agents.agent_base import get_groq_llm
 
@@ -66,11 +56,5 @@ def test_llm_clients_build_without_network(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", no_network)
     monkeypatch.setenv("GROQ_API_KEY", "dummy-key")
 
-    @tool
-    def echo(text: str) -> str:
-        """Return the text."""
-        return text
-
     assert get_groq_llm() is not None
-    assert get_groq_llm([echo]) is not None
-    OpenAI(api_key="dummy-key", base_url="https://api.groq.com/openai/v1")
+    assert get_groq_llm(backup=True) is not None

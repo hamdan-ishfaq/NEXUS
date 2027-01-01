@@ -2,7 +2,7 @@
 #   cp backend/.env.example backend/.env    (add your GROQ_API_KEY)
 #   docker compose up -d --build
 # These are local settings with example passwords, not a production setup.
-# Variants: docker-compose.demo.yml (one container), docker-compose.gpu.yml.
+# Variants: docker-compose.demo.yml (one container).
 
 x-app: &app
   image: nexus-backend

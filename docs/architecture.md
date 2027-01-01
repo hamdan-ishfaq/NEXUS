@@ -6,7 +6,7 @@ flowchart TD
     SAVE --> ID[answer with the item ID]
     SAVE --> Q[[Redis queue]]
     Q --> W[Celery worker takes a lease]
-    W --> G[LangGraph: triage, context, research,<br/>draft, quality, router]
+    W --> G[LangGraph, see below]
     G -. checkpoint after each step .-> CP[(PostgreSQL checkpoints)]
     G -. events .-> UI[dashboard: live progress]
     G -- temporary error --> Q
@@ -21,6 +21,37 @@ flowchart TD
     S -- no clear answer --> ASK[unclear: a person decides]
     SWEEP[scheduler: sweep every 30 s] -. requeues lost work .-> Q
 ```
+
+## The graph
+
+```mermaid
+flowchart LR
+    T[triage] --> C[context:<br/>document search]
+    C -- documents are enough --> D[draft]
+    C -- a fact or an action is needed --> R[research:<br/>tool calls]
+    R --> D
+    D --> Q{quality}
+    Q -- rewrite --> D
+    Q -- a fact is missing --> R
+    Q -- ready, or only a person can answer --> RO[router]
+    RO --> SG[send gate]
+    SG -- may be sent --> E((end))
+    SG -- otherwise --> H{{wait for a person}}
+    H --> E
+```
+
+- The model chooses the category, which tools to call and the quality verdict. Code decides what
+  those choices may lead to: at most 2 rewrites and 2 research rounds, and the routing rules are
+  plain code (`agents/routing.py`).
+- Every agent ends by calling a `submit_answer` tool with typed fields. Asking for JSON as text
+  failed with the current models, which then tried to call a tool named "json".
+- An honest "we do not know" goes straight to a person instead of being rewritten.
+- Writer and quality check see the same evidence: passages, look-ups and proposed actions.
+- Each model has its own limit at the provider. At the limit the backup model takes over; if that
+  one is at its limit too, the step is saved and tried again when the provider says so.
+
+How agents reach other systems, and who approves what: [mcp.md](mcp.md). How well it works with
+the real models: [evaluation.md](evaluation.md).
 
 ## Choices and their limits
 
@@ -64,7 +95,7 @@ fine for a team's dashboard and not for thousands of viewers.
 
 **Not covered.** Checkpoints and events contain customer text and are not deleted with old
 items automatically (events are removed with their item, checkpoints are not). There are
-no provider-wide rate limits shared between workers; a rate-limited step backs off and is
+no provider-wide rate limits shared between workers; a rate-limited step waits and is
 retried. Anyone who can write to the database can change checkpoints, so protect it.
 
 ## Upgrade note
@@ -78,7 +109,7 @@ newer 0.3 releases of `langchain`, `langchain-core` and the related packages.
 Steps and prices are in [deployment.md](deployment.md).
 
 **One image, CPU only.** API, worker, scheduler and migration use the same non-root image.
-torch is only in the optional `ml` build for the local fallback model.
+`requirements.lock` fixes every version, so each build installs the same packages.
 
 **Embeddings run on ONNX Runtime.** Same `all-MiniLM-L6-v2` weights as before. On 305 test
 texts the largest difference from the sentence-transformers vectors was 2.3e-7, and an

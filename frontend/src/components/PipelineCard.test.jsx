@@ -45,7 +45,7 @@ describe('PipelineCard edit draft', () => {
     fireEvent.change(box, { target: { value: '  Shipped today.  ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save and approve' }))
 
-    expect(props.onSaveEdit).toHaveBeenCalledWith('item-1', 'Shipped today.')
+    expect(props.onSaveEdit).toHaveBeenCalledWith('item-1', 'Shipped today.', [])
     await waitFor(() => expect(screen.queryByLabelText('Edit draft response')).toBeNull())
   })
 
@@ -163,4 +163,39 @@ describe('PipelineCard delivery and failure', () => {
 it('shows the notice that came back with an approval', () => {
   renderCard({ status: 'approved', notice: 'Approved, but the answer could not be added to the knowledge base.' })
   expect(screen.getByRole('alert').textContent).toContain('could not be added')
+})
+
+describe('PipelineCard proposed actions', () => {
+  const refund = { id: 'a1', server: 'Shop', tool: 'refund_order', arguments: { order_number: '4521', amount: 49.99 }, status: 'proposed' }
+
+  it('runs nothing unless a person ticks it', async () => {
+    const props = renderCard({ actions: [refund] })
+    expect(screen.getByRole('checkbox').checked).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(props.onApprove).toHaveBeenCalledWith('item-1', []))
+  })
+
+  it('approves the ticked action together with the reply', async () => {
+    const props = renderCard({ actions: [refund] })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Refund order.*4521.*49.99/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Approve reply and action' }))
+    await waitFor(() => expect(props.onApprove).toHaveBeenCalledWith('item-1', ['a1']))
+  })
+
+  it('asks a person about an action with no clear result', async () => {
+    const onAction = vi.fn().mockResolvedValue(undefined)
+    renderCard({ status: 'approved', actions: [{ ...refund, status: 'unclear', result: 'No clear answer came back.' }] }, { onAction })
+    fireEvent.click(screen.getByRole('button', { name: 'It was done' }))
+    expect(onAction).toHaveBeenCalledWith('item-1', 'a1', 'mark_done')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'It was done' }).disabled).toBe(false))
+  })
+
+  it('shows what was looked up, and which step was not needed', () => {
+    renderCard({
+      agents: ['triage', 'context', 'draft', 'quality', 'router'],
+      tool_calls: [{ tool: 'lookup_order', args: { order_number: '4521' }, result: 'Charges: $49.99, $49.99.' }],
+    })
+    expect(screen.getByText('Charges: $49.99, $49.99.')).toBeTruthy()
+    expect(screen.getByText('(not needed)')).toBeTruthy()
+  })
 })

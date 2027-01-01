@@ -104,10 +104,11 @@ class Queue:
         return True
 
     def run(self):
-        from src.services import outbox, processing
+        from src.services import actions, outbox, processing
 
         handlers = {jobs.PROCESS: processing.process_item,
-                    jobs.RESUME: processing.resume_review, jobs.DELIVER: outbox.deliver}
+                    jobs.RESUME: processing.resume_review, jobs.DELIVER: outbox.deliver,
+                    jobs.ACT: actions.run_action}
         results = []
         while self.jobs:
             task, object_id = self.jobs.pop(0)

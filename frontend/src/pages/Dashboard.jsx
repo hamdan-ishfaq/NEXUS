@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Analytics from '../components/Analytics'
+import AssistantPanel from '../components/AssistantPanel'
 import GmailPanel from '../components/GmailPanel'
 import SharePanel from '../components/SharePanel'
 import Tour from '../components/Tour'
@@ -21,7 +22,7 @@ const NAV = [
 export default function Dashboard() {
   const { user, logout } = useAuth()
   const businessId = user?.business_id
-  const { items, listState, reload, submit, approve, retry, deliver } = useStream(businessId)
+  const { items, listState, reload, submit, approve, retry, deliver, resolveAction } = useStream(businessId)
   const route = useRoute()
   const page = NAV.some(([key]) => key === route.page) ? route.page : 'review'
   const [menu, setMenu] = useState(false)
@@ -42,17 +43,18 @@ export default function Dashboard() {
     if (page === 'history' && route.arg) complete('history')
   }, [page, route.arg, complete])
 
-  const decide = async (id, action, text) => {
-    const result = await approve(id, action, text)
+  const decide = async (id, action, text, actions) => {
+    const result = await approve(id, action, text, actions)
     complete('decide')
     return result
   }
   const handlers = {
-    onApprove: id => decide(id, 'approve'),
+    onApprove: (id, actions) => decide(id, 'approve', undefined, actions),
     onReject: id => decide(id, 'reject'),
-    onSaveEdit: (id, text) => decide(id, 'edit', text),
+    onSaveEdit: (id, text, actions) => decide(id, 'edit', text, actions),
     onRetry: retry,
     onDelivery: deliver,
+    onAction: resolveAction,
   }
 
   const send = (text, type) => {
@@ -103,8 +105,9 @@ export default function Dashboard() {
         )}
         {page === 'connections' && (
           <>
-            <PageHead title="Connections">Let a client look on, or let mail come in by itself.</PageHead>
+            <PageHead title="Connections">Let an AI assistant use this inbox, let mail come in by itself, or let a client look on.</PageHead>
             <div className="grid gap-4 lg:grid-cols-2 items-start">
+              <AssistantPanel businessId={businessId} />
               <SharePanel businessId={businessId} />
               <GmailPanel businessId={businessId} />
             </div>

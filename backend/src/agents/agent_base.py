@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 _groq_client = None
 
 
-def get_groq_llm(fast: bool = False):
+def get_groq_llm(fast: bool = False, backup: bool = False):
     """Returns a ChatGroq instance. Uses GROQ_API_KEY from environment."""
     from langchain_groq import ChatGroq
 
@@ -24,6 +24,8 @@ def get_groq_llm(fast: bool = False):
 
     settings = get_settings()
     model = settings.groq_fast_model if fast else settings.groq_model
+    if backup:
+        model = settings.groq_backup_model
     return ChatGroq(
         model=model,
         # gpt-oss models reason first. "low" is enough here and saves the per-minute quota.
@@ -31,6 +33,7 @@ def get_groq_llm(fast: bool = False):
         api_key=api_key,
         temperature=0.1,
         max_tokens=4096,  # includes the model's reasoning
+        max_retries=0,    # waiting is the worker's job: it saves the step and frees the thread
     )
 
 
@@ -39,6 +42,19 @@ ANSWER_ATTEMPTS = 3
 
 
 def _invoke(messages: list, tools: list, submit_only: bool, fast: bool):
+    """Ask the chosen model; when it is over its limit, ask the backup model (each has its own)."""
+    from groq import RateLimitError
+
+    try:
+        return _ask(get_groq_llm(fast), messages, tools, submit_only)
+    except RateLimitError as e:
+        if not get_settings().groq_backup_model:
+            raise
+        logger.warning(f"Over the limit, using the backup model: {str(e)[:200]}")
+        return _ask(get_groq_llm(backup=True), messages, tools, submit_only)
+
+
+def _ask(llm, messages: list, tools: list, submit_only: bool):
     """
     One model call that must end in a tool call: a real tool, or submit_answer.
     Asking for JSON as plain text does not work with tools bound: some models then
@@ -46,7 +62,6 @@ def _invoke(messages: list, tools: list, submit_only: bool, fast: bool):
     """
     from groq import BadRequestError
 
-    llm = get_groq_llm(fast)
     if not submit_only:
         try:
             return llm.bind_tools(tools, tool_choice="required").invoke(messages)

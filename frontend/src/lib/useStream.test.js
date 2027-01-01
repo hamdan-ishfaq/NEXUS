@@ -53,7 +53,7 @@ describe('useStream approve', () => {
     })
 
     const patch = fetchMock.mock.calls.find(([, opts]) => opts?.method === 'PATCH')
-    expect(JSON.parse(patch[1].body)).toEqual({ action: 'edit', edited_response: SAVED })
+    expect(JSON.parse(patch[1].body)).toEqual({ action: 'edit', approved_actions: [], edited_response: SAVED })
   })
 
   it('throws the server message on 409 and leaves the list unchanged', async () => {

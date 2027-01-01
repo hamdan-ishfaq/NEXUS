@@ -20,6 +20,11 @@ const DELIVERY = {
   sent: 'Reply sent', failed: 'Reply not sent', unclear: 'Unclear whether the reply arrived', no_address: 'No address to reply to',
 }
 
+const ACTION = {
+  proposed: 'proposed, needs your approval', declined: 'not approved', approved: 'approved, waiting to run', running: 'running',
+  done: 'done', failed: 'not done', unclear: 'unclear whether it was done',
+}
+
 function timeline(item) {
   const events = [[item.created_at, 'Message received and saved']]
   if (item.agents?.includes('router')) events.push([null, 'Draft written and checked'])
@@ -30,6 +35,9 @@ function timeline(item) {
     const edited = item.original_draft && item.original_draft !== item.draft_response
     events.push([item.resolved_at,
       `${item.status === 'rejected' ? 'Rejected' : edited ? 'Edited and approved' : 'Approved'}${item.reviewed_by ? ` by ${item.reviewed_by}` : ''}`])
+  }
+  for (const action of item.actions || []) {
+    if (ACTION[action.status]) events.push([null, `${action.tool.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase())}: ${ACTION[action.status]}`])
   }
   if (item.delivery) events.push([item.delivery.sent_at, DELIVERY[item.delivery.status] || item.delivery.status])
   return events

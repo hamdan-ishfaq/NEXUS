@@ -18,6 +18,7 @@ export default defineConfig({
       '/auth':     api,
       '/webhook':  api,
       '/health':   api,
+      '/mcp':      api,
     }
   }
 })

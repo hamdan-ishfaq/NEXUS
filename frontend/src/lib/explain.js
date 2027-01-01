@@ -36,6 +36,8 @@ export function explainReason(reason, { sources } = {}) {
     const found = sources === 0 ? ' Nothing in your documents matched this message.' : ''
     return `The check gave this draft ${outOf100(low[1])} out of 100. It needs ${outOf100(low[2])} to go without you.${found}`
   }
+  if (text.startsWith('An action needs approval')) return 'The draft comes with something to do in your systems. Nothing happens until you tick it and approve.'
+  if (text.startsWith('The documents and tools do not settle')) return 'Neither your documents nor a look-up answers this fully. Read the draft and complete it yourself.'
   const category = text.match(/Category '(.+)' is not auto-handled/)
   if (category) return `This was sorted as "${categoryName(category[1]).toLowerCase()}". A person always answers those.`
   if (text.startsWith('Document extraction')) return 'A person always checks what was read from a document.'

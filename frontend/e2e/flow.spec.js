@@ -89,8 +89,32 @@ test('one click opens a private demo with a message being worked on', async ({ p
   const tour = page.getByRole('complementary', { name: 'Guided tour' })
   await expect(page.getByRole('heading', { name: 'Your decision' })).toBeVisible()
   await expect(tour).toContainText('Step 4 of 5')
-  await page.screenshot({ path: 'test-results/demo.png' })
-  await page.getByRole('button', { name: 'Approve' }).click()
+  await expect(page.getByText('Charges: $49.99, $49.99.', { exact: false })).toBeVisible()
+  await page.getByRole('checkbox', { name: /Refund order/ }).check()
+  await page.screenshot({ path: 'test-results/demo.png', fullPage: true })
+  await page.getByRole('button', { name: 'Approve reply and action' }).click()
   await expect(page.getByText('Approved, sending is switched off')).toBeVisible()
+  await expect(page.getByText('Refunded $49.99 for order 4521', { exact: false })).toBeVisible({ timeout: 20000 })
   await expect(tour).toContainText('Step 5 of 5')
+})
+
+test('an assistant connects with a key, hands in a message, and cannot approve it', async ({ page, request }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Open the demo' }).click()
+  await page.getByRole('button', { name: 'End tour' }).click()
+  await page.getByRole('link', { name: 'Connections' }).click()
+  await page.getByRole('button', { name: 'Create key' }).click()
+  const settings = JSON.parse(await page.getByLabel('Paste this into the assistant').textContent()).mcpServers.nexus
+  await page.screenshot({ path: 'test-results/connections.png', fullPage: true })
+
+  const call = async (method, params) => (await (await request.post(settings.url, {
+    headers: { ...settings.headers, Accept: 'application/json, text/event-stream' },
+    data: { jsonrpc: '2.0', id: 1, method, params },
+  })).json()).result
+  const tools = (await call('tools/list', {})).tools.map(tool => tool.name)
+  expect(tools.sort()).toEqual(['get_message', 'list_messages', 'search_documents', 'submit_message'])
+  await call('tools/call', { name: 'submit_message', arguments: { text: 'Question from an assistant: how long is delivery?' } })
+
+  await page.getByRole('link', { name: /Review/ }).click()
+  await expect(page.getByText('Question from an assistant', { exact: false }).first()).toBeVisible({ timeout: 20000 })
 })

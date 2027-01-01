@@ -3,14 +3,16 @@ import json
 
 import httpx
 import pytest
-from groq import BadRequestError
+from groq import BadRequestError, RateLimitError
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 
 from src.agents import agent_base
 from src.agents.answers import DraftAnswer
-from src.agents.tools import make_search_kb, order_tools, web_tools
+from src.agents.errors import is_temporary, retry_after
+from src.agents.tools import make_search_kb, web_tools
 from src.config import get_settings
+from src.services.tool_servers import tools_for
 
 GOOD = {"response": "We refund it.", "confidence": 0.9}
 
@@ -50,7 +52,7 @@ def shout(text: str) -> str:
 
 def _run(monkeypatch, *script, rounds=4):
     model = Model(*script)
-    monkeypatch.setattr(agent_base, "get_groq_llm", lambda fast=False: model)
+    monkeypatch.setattr(agent_base, "get_groq_llm", lambda fast=False, backup=False: model)
     text, log = agent_base.run_agent_loop("s", "u", [shout], answer=DraftAnswer, max_iterations=rounds)
     return model, json.loads(text), log
 
@@ -91,6 +93,29 @@ def test_the_model_cannot_choose_whose_documents_to_read():
 
 
 def test_invented_orders_and_web_search_are_off_by_default(monkeypatch):
-    assert order_tools() == [] and web_tools() == []
+    assert tools_for("any").read == [] and web_tools() == []
     monkeypatch.setattr(get_settings(), "demo_mode", True)
-    assert [t.name for t in order_tools()] == ["lookup_order"]
+    assert [t.name for t in tools_for("any").read] == ["lookup_order"]
+
+
+def _over_the_limit(seconds="864"):
+    response = httpx.Response(429, headers={"retry-after": seconds}, request=httpx.Request("POST", "https://api.groq.test"))
+    return RateLimitError("Rate limit reached", response=response, body=None)
+
+
+def test_the_backup_model_takes_over_at_the_limit(monkeypatch):
+    main, backup = Model(_over_the_limit()), Model([_call("submit_answer", GOOD)])
+    monkeypatch.setattr(agent_base, "get_groq_llm", lambda fast=False, backup=False, b=backup: b if backup else main)
+    text, _ = agent_base.run_agent_loop("s", "u", [], answer=DraftAnswer)
+    assert json.loads(text)["confidence"] == 0.9
+
+
+def test_waits_as_long_as_the_provider_asks():
+    try:
+        try:
+            raise _over_the_limit()
+        except RateLimitError as first:
+            raise RuntimeError("step failed") from first
+    except RuntimeError as error:
+        assert is_temporary(error) and retry_after(error) == 864
+    assert retry_after(ValueError()) == 0

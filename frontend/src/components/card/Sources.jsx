@@ -1,5 +1,5 @@
 // The passages of the business's own documents that the draft writer was given.
-export default function Sources({ passages, active, running, idPrefix }) {
+export default function Sources({ passages, active, running, idPrefix, children }) {
   return (
     <section className="panel a-sources" aria-labelledby={`${idPrefix}-sources`}>
       <h2 id={`${idPrefix}-sources`}>From your documents</h2>
@@ -24,6 +24,7 @@ export default function Sources({ passages, active, running, idPrefix }) {
           </ol>
         </>
       )}
+      {children}
     </section>
   )
 }

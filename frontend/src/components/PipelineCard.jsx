@@ -1,8 +1,10 @@
 import { useId, useState } from 'react'
 import { categoryName, explainReason, statusName, urgencyName } from '../lib/explain'
 import { PROCESSING } from '../lib/useStream'
+import Actions from './card/Actions'
 import Delivery from './card/Delivery'
 import DraftText from './card/DraftText'
+import Lookups from './card/Lookups'
 import Progress from './card/Progress'
 import Sources from './card/Sources'
 
@@ -27,17 +29,19 @@ function headline(item, running) {
 }
 
 // One message from arrival to reply: message, draft, decision and sources.
-export default function PipelineCard({ item, onApprove, onReject, onSaveEdit, onRetry, onDelivery }) {
+export default function PipelineCard({ item, onApprove, onReject, onSaveEdit, onRetry, onDelivery, onAction }) {
   const [editing, setEditing] = useState(false)
   const [editText, setEditText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [cited, setCited] = useState(0)
+  const [ticked, setTicked] = useState([])
   const textId = useId()
   const running = PROCESSING.includes(item.status)
   const isHuman = item.status === 'pending_human'
   const isFailed = item.status === 'failed'
   const passages = item.passages || []
+  const actions = item.actions || []
   const [title, explanation] = headline(item, running)
   const edited = item.original_draft && item.original_draft !== item.draft_response
 
@@ -70,7 +74,7 @@ export default function PipelineCard({ item, onApprove, onReject, onSaveEdit, on
   const saveEdit = () => {
     const text = editText.trim()
     if (!text) return
-    run(() => onSaveEdit(item.id, text), () => setEditing(false))
+    run(() => onSaveEdit(item.id, text, ticked), () => setEditing(false))
   }
 
   const onEditKeyDown = (e) => {
@@ -92,7 +96,7 @@ export default function PipelineCard({ item, onApprove, onReject, onSaveEdit, on
           {item.urgency && <span className="pill">{urgencyName(item.urgency)}</span>}
           {item.created_at && <span className="small soft">Received {when(item.created_at)}</span>}
         </p>
-        <Progress done={item.agents} active={item.activeStep} running={running} />
+        <Progress done={item.agents} active={item.activeStep} running={running} finished={item.agents?.includes('router')} />
       </div>
 
       <div className="review-grid">
@@ -158,9 +162,17 @@ export default function PipelineCard({ item, onApprove, onReject, onSaveEdit, on
             <Delivery item={item} busy={busy} onAction={onDelivery && (action => run(() => onDelivery(item.id, action)))} />
           )}
 
+          <Actions
+            actions={actions} deciding={isHuman && Boolean(onApprove)} ticked={ticked} busy={busy}
+            onTick={id => setTicked(now => (now.includes(id) ? now.filter(x => x !== id) : [...now, id]))}
+            onResolve={onAction && ((id, decision) => run(() => onAction(item.id, id, decision)))}
+          />
+
           {isHuman && onApprove && !editing && (
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => run(() => onApprove(item.id))}>Approve</button>
+              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => run(() => onApprove(item.id, ticked))}>
+                {ticked.length ? `Approve reply and ${ticked.length === 1 ? 'action' : `${ticked.length} actions`}` : 'Approve'}
+              </button>
               {onSaveEdit && (
                 <button type="button" className="btn btn-secondary" disabled={busy} onClick={startEdit} aria-label="Edit the draft response before approving">
                   Edit
@@ -193,7 +205,9 @@ export default function PipelineCard({ item, onApprove, onReject, onSaveEdit, on
           </details>
         </section>
 
-        <Sources passages={passages} active={cited} running={running} idPrefix={textId} />
+        <Sources passages={passages} active={cited} running={running} idPrefix={textId}>
+          <Lookups calls={item.tool_calls || []} idPrefix={textId} />
+        </Sources>
       </div>
     </article>
   )

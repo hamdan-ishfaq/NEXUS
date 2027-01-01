@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from src import jobs, worker
 from src.config import get_settings
-from src.services import outbox, processing
+from src.services import actions, outbox, processing
 
 logger = logging.getLogger(__name__)
 GMAIL_SECONDS = 300
@@ -31,7 +31,7 @@ def start():
     """Take over jobs.publish and start the schedule. Returns the function that stops both."""
     handlers = {
         jobs.PROCESS: processing.process_item, jobs.RESUME: processing.resume_review,
-        jobs.DELIVER: outbox.deliver,
+        jobs.DELIVER: outbox.deliver, jobs.ACT: actions.run_action,
     }
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="nexus-job")
     stopped = threading.Event()

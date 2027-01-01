@@ -4,6 +4,7 @@
     { "source": "/api/:path*", "destination": "https://nexus-api.onrender.com/api/:path*" },
     { "source": "/auth/:path*", "destination": "https://nexus-api.onrender.com/auth/:path*" },
     { "source": "/webhook/:path*", "destination": "https://nexus-api.onrender.com/webhook/:path*" },
+    { "source": "/mcp/", "destination": "https://nexus-api.onrender.com/mcp/" },
     { "source": "/health", "destination": "https://nexus-api.onrender.com/health" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]

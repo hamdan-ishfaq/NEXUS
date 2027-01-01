@@ -205,8 +205,10 @@ export function useStream(businessId) {
     ...(body ? { body: JSON.stringify(body) } : {}),
   }), [send])
 
-  const approve = useCallback((itemId, action = 'approve', editedResponse = null) => (
-    post(`/api/items/${itemId}`, 'PATCH', { action, ...(editedResponse ? { edited_response: editedResponse } : {}) })
+  const approve = useCallback((itemId, action = 'approve', editedResponse = null, actions = []) => (
+    post(`/api/items/${itemId}`, 'PATCH', {
+      action, approved_actions: actions, ...(editedResponse ? { edited_response: editedResponse } : {}),
+    })
   ), [post])
 
   const retry = useCallback(async itemId => {
@@ -218,5 +220,9 @@ export function useStream(businessId) {
     post(`/api/items/${itemId}/delivery`, 'POST', { action })
   ), [post])
 
-  return { items, listState, reload: load, submit, approve, retry, deliver }
+  const resolveAction = useCallback((itemId, actionId, action) => (
+    post(`/api/items/${itemId}/actions/${actionId}`, 'POST', { action })
+  ), [post])
+
+  return { items, listState, reload: load, submit, approve, retry, deliver, resolveAction }
 }

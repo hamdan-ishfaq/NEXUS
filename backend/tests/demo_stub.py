@@ -81,7 +81,20 @@ def run_agent_loop(system_prompt, user_message, tools, answer, max_iterations=4,
         urgency = 4 if category == "complaint" else 3
         return json.dumps({"category": category, "urgency": urgency, "confidence": 0.9}), []
     if agent_name == "RESEARCH":
-        return json.dumps({"summary": "A customer question.", "key_facts": []}), []
+        by_name, calls = {tool.name: tool for tool in tools}, []
+        order = re.search(r"#(\d{4})", user_message)
+        if order and "lookup_order" in by_name:
+            args = {"order_number": order.group(1)}
+            calls.append({"tool": "lookup_order", "args": args, "result": by_name["lookup_order"].invoke(args)})
+            if "charged twice" in user_message:
+                by_name["refund_order"].invoke({**args, "amount": 49.99, "reason": "Charged twice"})
+        return json.dumps({"summary": "A customer question.", "key_facts": []}), calls
+    if agent_name == "QUALITY":
+        draft_text = user_message.split("DRAFT RESPONSE:")[-1].split("KNOWLEDGE BASE")[0]
+        if "(KB-" in draft_text:
+            return json.dumps({"score": 0.9, "verdict": "ready"}), []
+        return json.dumps({"score": 0.3, "verdict": "needs_person",
+                           "critique": "No document supports what the draft promises."}), []
     message = _message(user_message)
     number, sentences = _best_passage(message, user_message)
     if number:
@@ -92,18 +105,8 @@ def run_agent_loop(system_prompt, user_message, tools, answer, max_iterations=4,
     return json.dumps({"response": reply, "confidence": 0.9}), []
 
 
-def llm_call(messages, model_tier="fast"):
-    time.sleep(STEP_SECONDS)
-    prompt = messages[-1]["content"]
-    draft_text = prompt.split("DRAFT RESPONSE:")[-1].split("KNOWLEDGE BASE")[0]
-    if "(KB-" in draft_text:
-        return json.dumps({"score": 0.9, "critique": ""})
-    return json.dumps({"score": 0.3, "critique": "No document supports what the draft promises."})
-
-
 def install():
     embeddings.get_embeddings = HashedEmbeddings
     os.environ.pop("COHERE_API_KEY", None)
-    for module in (triage, research, draft):
+    for module in (triage, research, draft, quality):
         module.run_agent_loop = run_agent_loop
-    quality.llm_call = llm_call

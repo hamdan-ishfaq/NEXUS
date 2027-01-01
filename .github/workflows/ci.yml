@@ -37,7 +37,6 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://nexus:nexus_password@localhost:5432/nexus_db
       NEXUS_TEST_DATABASE_URL: postgresql+asyncpg://nexus:nexus_password@localhost:5432/nexus_db
       REDIS_URL: redis://localhost:6379/0
-      GROK_API_KEY: test-key-not-used-in-unit-tests
       ALLOWED_ORIGINS: http://localhost:5173
       ENVIRONMENT: test
 
@@ -52,13 +51,19 @@ jobs:
       - name: Install uv
         run: curl -LsSf https://astral.sh/uv/install.sh | sh && echo "$HOME/.local/bin" >> $GITHUB_PATH
 
-      - name: Install deps (no ML extras in CI — no GPU)
+      - name: Install deps
         working-directory: backend
-        run: uv pip install --system -e ".[dev]"
+        run: uv pip install --system -r requirements.lock -e ".[dev]"
+
+      - name: The lock file matches pyproject.toml
+        working-directory: backend
+        run: |
+          uv pip compile -q pyproject.toml --python-version 3.11 --python-platform linux -o requirements.lock --no-header
+          git diff --exit-code requirements.lock
 
       - name: Lint
         working-directory: backend
-        run: ruff check src/ tests/
+        run: ruff check .
 
       - name: Run tests
         working-directory: backend
@@ -174,8 +179,6 @@ jobs:
         #  - no fixed release: ecdsa (-1325), python-jose (-4298, only with
         #    public keys; HS256 is used), orjson, pillow
         run: |
-          python -m venv /tmp/run && /tmp/run/bin/pip install -q ./backend
-          /tmp/run/bin/pip freeze --exclude nexus-backend > /tmp/requirements.txt
           pip install -q pip-audit
           ignore=""
           for id in PYSEC-2026-76 PYSEC-2026-77 PYSEC-2026-83 PYSEC-2026-2192 PYSEC-2026-2193 \
@@ -185,7 +188,7 @@ jobs:
                     PYSEC-2026-4405 PYSEC-2026-4406 CVE-2026-137940; do
             ignore="$ignore --ignore-vuln $id"
           done
-          pip-audit -r /tmp/requirements.txt --no-deps --disable-pip $ignore
+          pip-audit -r backend/requirements.lock --no-deps --disable-pip $ignore
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -236,7 +239,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install backend
         working-directory: backend
-        run: pip install -e ".[dev]"
+        run: pip install -q uv && uv pip install --system -r requirements.lock -e ".[dev]"
       - name: Install frontend
         working-directory: frontend
         run: npm ci && npx playwright install --with-deps chromium

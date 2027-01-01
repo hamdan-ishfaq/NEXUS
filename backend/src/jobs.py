@@ -39,6 +39,7 @@ if settings.redis_url.startswith("rediss://") and "ssl_cert_reqs" not in setting
 PROCESS = "nexus.process_item"
 RESUME = "nexus.resume_review"
 DELIVER = "nexus.deliver"
+ACT = "nexus.run_action"
 
 
 def alive_key() -> str:

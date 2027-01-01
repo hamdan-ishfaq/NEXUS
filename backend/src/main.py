@@ -27,6 +27,7 @@ from src.http import (  # noqa: E402  (must follow load_dotenv)
     RequestMiddleware, http_error_handler, validation_error_handler,
 )
 from src.ratelimit import close_redis  # noqa: E402  (must follow load_dotenv)
+from src.mcp_server import endpoint as mcp_endpoint  # noqa: E402  (must follow load_dotenv)
 from src.routers.items import router as items_router  # noqa: E402  (must follow load_dotenv)
 from src.routers.businesses import router as businesses_router  # noqa: E402  (must follow load_dotenv)
 from src.routers.stream import router as stream_router  # noqa: E402  (must follow load_dotenv)
@@ -37,6 +38,7 @@ from src.routers.analytics import router as analytics_router  # noqa: E402  (mus
 from src.routers.share import router as share_router  # noqa: E402  (must follow load_dotenv)
 from src.routers.gmail import router as gmail_router  # noqa: E402  (must follow load_dotenv)
 from src.routers.health import router as health_router  # noqa: E402  (must follow load_dotenv)
+from src.routers.keys import router as keys_router  # noqa: E402  (must follow load_dotenv)
 
 
 @asynccontextmanager
@@ -49,7 +51,8 @@ async def lifespan(app: FastAPI):
 
         stop_jobs = inline.start()
 
-    yield
+    async with mcp_endpoint.running():
+        yield
 
     if stop_jobs:
         stop_jobs()
@@ -90,6 +93,8 @@ app.include_router(analytics_router)
 app.include_router(share_router)
 app.include_router(gmail_router)
 app.include_router(health_router)
+app.include_router(keys_router)
+app.mount("/mcp", mcp_endpoint)
 
 
 @app.get("/health")

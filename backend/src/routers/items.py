@@ -25,7 +25,7 @@ from src.agents.routing import flagged_would_auto
 from src.auth import get_current_user, require_item_access, require_member
 from src.config import get_settings
 from src.db import (
-    AsyncSessionLocal, Item, ItemEvent, ItemStatus, ItemType, Outbox, ReviewAction, User, get_db,
+    AsyncSessionLocal, Item, ItemAction, ItemEvent, ItemStatus, ItemType, Outbox, ReviewAction, User, get_db,
 )
 from src.services.intake import external_key, save_item
 from src.services.kb_service import add_document
@@ -44,6 +44,15 @@ class SubmitItemRequest(BaseModel):
     item_type: ItemType = ItemType.EMAIL
     source_ref: Optional[str] = None  # external ID e.g. email message-id
     sender_email: Optional[str] = None  # where an approved reply goes
+
+
+class ActionResponse(BaseModel):
+    id: str
+    server: str
+    tool: str
+    arguments: dict
+    status: str                          # see db.ItemAction
+    result: Optional[str] = None
 
 
 class ItemResponse(BaseModel):
@@ -73,6 +82,12 @@ class ItemResponse(BaseModel):
     original_draft: Optional[str] = None  # the draft before a person reviewed it
     resolved_at: Optional[datetime] = None
     reviewed_by: Optional[str] = None    # the reviewer's e-mail address
+    tool_calls: list[dict] = []          # what the agents looked up: tool, args, result
+    actions: list[ActionResponse] = []   # what they proposed to do
+
+
+class ActionDecision(BaseModel):
+    action: str          # "run" | "mark_done"
 
 
 class DeliveryRequest(BaseModel):
@@ -85,6 +100,7 @@ MAX_DRAFT_CHARS = 20000
 class ApproveRequest(BaseModel):
     action: str          # "approve" | "reject" | "edit"
     edited_response: Optional[str] = Field(default=None, max_length=MAX_DRAFT_CHARS)
+    approved_actions: list[uuid.UUID] = []  # proposed actions to carry out; all others are declined
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -114,6 +130,7 @@ def _row_to_response(row: Item) -> ItemResponse:
         critique=row.quality_critique or None,
         original_draft=row.original_draft_response,
         resolved_at=row.resolved_at,
+        tool_calls=row.tool_calls or [],
     )
 
 
@@ -136,6 +153,14 @@ async def _responses(session: AsyncSession, rows) -> list[ItemResponse]:
         for item_id, data in events:
             if data["agent"] not in items[item_id].steps:
                 items[item_id].steps.append(data["agent"])
+        proposed = await session.execute(
+            select(ItemAction).where(ItemAction.item_id.in_(items)).order_by(ItemAction.created_at, ItemAction.id)
+            .execution_options(populate_existing=True)
+        )
+        for action in proposed.scalars():
+            items[action.item_id].actions.append(ActionResponse(
+                id=str(action.id), server=action.server, tool=action.tool,
+                arguments=action.arguments, status=action.status, result=action.result))
         messages = await session.execute(
             select(Outbox).where(Outbox.item_id.in_(items))
             .execution_options(populate_existing=True)
@@ -268,6 +293,38 @@ async def resolve_delivery(
         return (await _responses(session, [await session.get(Item, item_id)]))[0]
 
 
+# decision -> (states it is allowed from, new state)
+ACTION_DECISIONS = {
+    "run": (("failed", "unclear"), "approved"),
+    "mark_done": (("unclear",), "done"),
+}
+
+
+@router.post("/{item_id}/actions/{action_id}", response_model=ItemResponse,
+             dependencies=[Depends(require_item_access)])
+async def resolve_action(
+    item_id: uuid.UUID, action_id: uuid.UUID, body: ActionDecision,
+    user: User = Depends(get_current_user),
+):
+    """A person decides about an approved action that failed or has no clear result."""
+    if body.action not in ACTION_DECISIONS:
+        raise HTTPException(status_code=400, detail="action must be run | mark_done")
+    allowed, new_status = ACTION_DECISIONS[body.action]
+    async with AsyncSessionLocal() as session:
+        found = (await session.execute(
+            update(ItemAction)
+            .where(ItemAction.id == action_id, ItemAction.item_id == item_id, ItemAction.status.in_(allowed))
+            .values(status=new_status, decided_by=user.id, queued_at=datetime.now(timezone.utc),
+                    lease_expires_at=None, result=None if new_status == "approved" else "Marked as done by a person.")
+        )).rowcount
+        if not found:
+            raise HTTPException(status_code=409, detail="The action's status has changed. Nothing was done.")
+        await session.commit()
+        if new_status == "approved":
+            await asyncio.to_thread(jobs.publish, jobs.ACT, action_id)
+        return (await _responses(session, [await session.get(Item, item_id)]))[0]
+
+
 async def _conflict(session, item_id: uuid.UUID) -> HTTPException:
     """Explain why a review could not be applied: who decided first and when.
 
@@ -354,7 +411,19 @@ async def review_item(
         row = (await session.execute(stmt)).scalar_one_or_none()
         if row is None:
             raise await _conflict(session, item_id)
-        # The decision and the outgoing reply are saved in one transaction.
+        # The decision, its actions and the outgoing reply are saved in one transaction.
+        wanted = set(body.approved_actions) if new_status == ItemStatus.APPROVED else set()
+        approved = []
+        for action in (await session.execute(
+            select(ItemAction).where(ItemAction.item_id == row.id, ItemAction.status == "proposed")
+        )).scalars():
+            action.status = "approved" if action.id in wanted else "declined"
+            action.decided_by = reviewer.id
+            action.queued_at = datetime.now(timezone.utc)
+            if action.id in wanted:
+                approved.append(action.id)
+        if len(approved) != len(wanted):
+            raise HTTPException(status_code=409, detail="The proposed actions have changed. Nothing was done.")
         message = None
         if new_status == ItemStatus.APPROVED and row.draft_response:
             message = outgoing_message(row, row.draft_response)
@@ -362,6 +431,8 @@ async def review_item(
         await session.commit()
         response = (await _responses(session, [row]))[0]
     await asyncio.to_thread(jobs.publish, jobs.RESUME, row.id)
+    for action_id in approved:
+        await asyncio.to_thread(jobs.publish, jobs.ACT, action_id)
     if message is not None and message.status == "pending":
         await asyncio.to_thread(jobs.publish, jobs.DELIVER, message.id)
     # Learning runs after the commit and never undoes or blocks the approval.

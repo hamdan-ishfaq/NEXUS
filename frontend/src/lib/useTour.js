@@ -5,7 +5,7 @@ export const TOUR = [
   { id: 'doc', page: 'documents', target: 'add-doc', title: 'Add a document.', text: 'Press "Fill in a sample", then "Add to knowledge base".' },
   { id: 'message', page: 'new', target: 'send', title: 'Send in a message.', text: 'Press "Use a sample message", then "Process message".' },
   { id: 'watch', page: 'review', target: 'progress', title: 'Watch it.', text: 'Each step lights up as the worker finishes it.' },
-  { id: 'decide', page: 'review', target: 'decide', title: 'Decide.', text: 'Read the draft against the sources, then approve, edit or reject it.' },
+  { id: 'decide', page: 'review', target: 'decide', title: 'Decide.', text: 'Read the draft against the sources. Tick a proposed action if it is right, then approve, edit or reject.' },
   { id: 'history', page: 'history', target: 'history-row', title: 'See its history.', text: 'Open the message to see who decided and whether it was sent.' },
 ]
 

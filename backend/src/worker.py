@@ -21,7 +21,7 @@ from celery.signals import (  # noqa: E402  (must follow load_dotenv)
 from src import jobs, syncdb  # noqa: E402  (must follow load_dotenv)
 from src.config import get_settings  # noqa: E402  (must follow load_dotenv)
 from src.observability import setup_logging, setup_sentry  # noqa: E402
-from src.services import outbox, processing  # noqa: E402  (must follow load_dotenv)
+from src.services import actions, outbox, processing  # noqa: E402  (must follow load_dotenv)
 from src.services.sweep import sweep  # noqa: E402  (must follow load_dotenv)
 
 logger = logging.getLogger(__name__)
@@ -60,6 +60,7 @@ def _fresh_connections(**_):
 app.task(name=jobs.PROCESS)(processing.process_item)
 app.task(name=jobs.RESUME)(processing.resume_review)
 app.task(name=jobs.DELIVER)(outbox.deliver)
+app.task(name=jobs.ACT)(actions.run_action)
 
 
 @app.task(name="nexus.sweep")
