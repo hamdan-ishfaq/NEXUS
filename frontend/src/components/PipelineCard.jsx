@@ -1,3 +1,4 @@
+import { useId, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 
 const AGENTS = ['triage', 'context', 'research', 'draft', 'quality', 'router']
@@ -28,7 +29,12 @@ const URGENCY_DOTS = {
   5: 'bg-red',
 }
 
-export default function PipelineCard({ item, onApprove, onReject }) {
+export default function PipelineCard({ item, onApprove, onReject, onSaveEdit }) {
+  const [editing, setEditing] = useState(false)
+  const [editText, setEditText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const textId = useId()
   const isStreaming = item.status === 'streaming'
   const isAuto     = item.status === 'auto_handled'
   const isHuman    = item.status === 'pending_human'
@@ -37,6 +43,43 @@ export default function PipelineCard({ item, onApprove, onReject }) {
 
   const category = item.category?.replace('ItemCategory.', '').toLowerCase() ?? 'unknown'
   const catClass  = CATEGORY_COLORS[category] ?? CATEGORY_COLORS.unknown
+
+  // Runs a review action. While it runs the buttons are disabled; on failure the
+  // error is shown and the card keeps its state (including any typed text).
+  const run = async (action, onDone) => {
+    setBusy(true)
+    setError('')
+    try {
+      await action()
+      onDone?.()
+    } catch (err) {
+      setError(err.message || 'Something went wrong. Nothing was saved.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const startEdit = () => {
+    setEditText(item.draft_response || '')
+    setError('')
+    setEditing(true)
+  }
+
+  const cancelEdit = () => {
+    setEditing(false)
+    setError('')
+  }
+
+  const saveEdit = () => {
+    const text = editText.trim()
+    if (!text) return
+    run(() => onSaveEdit(item.id, text), () => setEditing(false))
+  }
+
+  const onEditKeyDown = (e) => {
+    if (e.key === 'Escape') cancelEdit()
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveEdit()
+  }
 
   return (
     <motion.div
@@ -145,9 +188,37 @@ export default function PipelineCard({ item, onApprove, onReject }) {
           </div>
         )}
 
+        {/* Edit box: staff change the AI draft here before it is approved */}
+        {isHuman && editing && (
+          <div className="mb-3">
+            <label htmlFor={textId} className="block font-mono text-[9px] text-muted tracking-widest mb-2">
+              EDIT DRAFT RESPONSE
+            </label>
+            <textarea
+              id={textId}
+              value={editText}
+              onChange={e => setEditText(e.target.value)}
+              onKeyDown={onEditKeyDown}
+              disabled={busy}
+              rows={6}
+              aria-describedby={`${textId}-hint`}
+              className="w-full bg-s2 border border-b1 rounded-lg p-3 text-xs text-text leading-relaxed focus:outline-none focus:border-cyan/50 disabled:opacity-60"
+            />
+            <p id={`${textId}-hint`} className="font-mono text-[9px] text-muted2 mt-1">
+              {editText.trim() ? 'Ctrl+Enter to save, Esc to cancel' : 'The response cannot be empty.'}
+            </p>
+          </div>
+        )}
+
+        {error && (
+          <p role="alert" className="font-mono text-[10px] text-red mb-3">
+            {error}
+          </p>
+        )}
+
         {/* Draft preview */}
         <AnimatePresence>
-          {item.draft_response && (
+          {item.draft_response && !(isHuman && editing) && (
             <motion.div
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: 'auto' }}
@@ -167,7 +238,7 @@ export default function PipelineCard({ item, onApprove, onReject }) {
 
         {/* Human review actions */}
         <AnimatePresence>
-          {isHuman && onApprove && (
+          {isHuman && onApprove && !editing && (
             <motion.div
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
@@ -175,16 +246,56 @@ export default function PipelineCard({ item, onApprove, onReject }) {
               className="flex gap-2"
             >
               <button
-                onClick={() => onApprove(item.id)}
-                className="flex-1 py-2 px-3 rounded-lg border border-green/30 bg-green/5 text-green font-mono text-[10px] tracking-widest hover:bg-green/10 hover:border-green/50 transition-all duration-200"
+                type="button"
+                disabled={busy}
+                onClick={() => run(() => onApprove(item.id))}
+                className="flex-1 py-2 px-3 rounded-lg border border-green/30 bg-green/5 text-green font-mono text-[10px] tracking-widest hover:bg-green/10 hover:border-green/50 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 APPROVE
               </button>
+              {onSaveEdit && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={startEdit}
+                  aria-label="Edit the draft response before approving"
+                  className="flex-1 py-2 px-3 rounded-lg border border-cyan/30 bg-cyan/5 text-cyan font-mono text-[10px] tracking-widest hover:bg-cyan/10 hover:border-cyan/50 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  EDIT
+                </button>
+              )}
               <button
-                onClick={() => onReject(item.id)}
-                className="flex-1 py-2 px-3 rounded-lg border border-red/30 bg-red/5 text-red font-mono text-[10px] tracking-widest hover:bg-red/10 hover:border-red/50 transition-all duration-200"
+                type="button"
+                disabled={busy}
+                onClick={() => run(() => onReject(item.id))}
+                className="flex-1 py-2 px-3 rounded-lg border border-red/30 bg-red/5 text-red font-mono text-[10px] tracking-widest hover:bg-red/10 hover:border-red/50 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 REJECT
+              </button>
+            </motion.div>
+          )}
+          {isHuman && editing && (
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              className="flex gap-2"
+            >
+              <button
+                type="button"
+                disabled={busy || !editText.trim()}
+                onClick={saveEdit}
+                className="flex-1 py-2 px-3 rounded-lg border border-green/30 bg-green/5 text-green font-mono text-[10px] tracking-widest hover:bg-green/10 hover:border-green/50 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {busy ? 'SAVING...' : 'SAVE AND APPROVE'}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={cancelEdit}
+                className="flex-1 py-2 px-3 rounded-lg border border-b2 bg-s2 text-muted2 font-mono text-[10px] tracking-widest hover:border-muted transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                CANCEL
               </button>
             </motion.div>
           )}

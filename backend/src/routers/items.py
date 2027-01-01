@@ -7,14 +7,16 @@ PATCH /api/items/{id}     — approve / reject (human review queue)
 """
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.security import HTTPAuthorizationCredentials
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select, update
 
-from src.db import AsyncSessionLocal, Item
+from src.auth import bearer_scheme, get_current_user
+from src.db import AsyncSessionLocal, BusinessUser, Item, ItemStatus, ReviewAction, User, get_db
 from src.agents.graph import run_pipeline
 from src.agents.routing import flagged_would_auto
 
@@ -46,9 +48,12 @@ class ItemResponse(BaseModel):
     updated_at: datetime
 
 
+MAX_DRAFT_CHARS = 20000
+
+
 class ApproveRequest(BaseModel):
     action: str          # "approve" | "reject" | "edit"
-    edited_response: Optional[str] = None
+    edited_response: Optional[str] = Field(default=None, max_length=MAX_DRAFT_CHARS)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -138,18 +143,87 @@ async def get_item(item_id: str):
         return _row_to_response(row)
 
 
-@router.patch("/{item_id}", response_model=ItemResponse)
-async def review_item(item_id: str, body: ApproveRequest):
-    """Human approves, rejects, or edits a draft in the review queue."""
-    async with AsyncSessionLocal() as session:
-        row = await session.get(Item, uuid.UUID(item_id))
-        if not row:
-            raise HTTPException(status_code=404, detail="Item not found")
-        if row.status not in ("pending_human",):
-            raise HTTPException(status_code=400, detail=f"Item status is '{row.status}', cannot review")
+async def _optional_reviewer(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db=Depends(get_db),
+) -> User | None:
+    """The logged-in reviewer when a valid token is sent, else None (login is not enforced yet)."""
+    if not credentials:
+        return None
+    try:
+        return await get_current_user(credentials, db)
+    except HTTPException:
+        return None
 
+
+async def _conflict(session, item_id: uuid.UUID, viewer: User | None) -> HTTPException:
+    """Explain why a review could not be applied: who decided first and when.
+
+    The reviewer's identity is shown only to a logged-in member of the item's business.
+    """
+    row = await session.get(Item, item_id)
+    if row is None:
+        return HTTPException(status_code=404, detail="Item not found")
+    status = row.status.value if hasattr(row.status, "value") else str(row.status)
+    if row.resolved_at is None:
+        return HTTPException(status_code=409, detail=f"Item status is '{status}', it cannot be reviewed. Nothing was changed.")
+    who = "another reviewer"
+    if row.reviewed_by and viewer:
+        member = await session.execute(
+            select(BusinessUser.id).where(
+                BusinessUser.business_id == row.business_id,
+                BusinessUser.user_id == viewer.id,
+            )
+        )
+        if member.first() is not None:
+            reviewer = await session.get(User, row.reviewed_by)
+            if reviewer:
+                who = reviewer.email
+    when = row.resolved_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    return HTTPException(status_code=409, detail=f"Already {status} by {who} at {when}. Nothing was changed.")
+
+
+@router.patch("/{item_id}", response_model=ItemResponse)
+async def review_item(item_id: str, body: ApproveRequest, reviewer: User | None = Depends(_optional_reviewer)):
+    """Human approves, rejects, or edits a draft in the review queue.
+
+    One UPDATE ... WHERE status = 'pending_human': when two reviewers act at
+    once, the database lets only one of them change the row; the other gets 409.
+    """
+    if body.action not in ("approve", "reject", "edit"):
+        raise HTTPException(status_code=400, detail="action must be approve | reject | edit")
+    text = (body.edited_response or "").strip()
+    if body.action == "edit" and not text:
+        raise HTTPException(status_code=400, detail="edited_response required for action=edit")
+
+    new_status, review_action = {
+        "approve": (ItemStatus.APPROVED, ReviewAction.APPROVE),
+        "reject": (ItemStatus.REJECTED, ReviewAction.REJECT),
+        "edit": (ItemStatus.APPROVED, ReviewAction.EDIT),
+    }[body.action]
+    values = {
+        "status": new_status,
+        "review_action": review_action,
+        "reviewed_by": reviewer.id if reviewer else None,
+        "resolved_at": datetime.now(timezone.utc),
+        # keep the AI draft the first time; later reads use draft_response
+        "original_draft_response": func.coalesce(Item.original_draft_response, Item.draft_response),
+    }
+    if body.action == "edit":
+        values["draft_response"] = text
+    stmt = (
+        update(Item)
+        .where(Item.id == uuid.UUID(item_id), Item.status == ItemStatus.PENDING_HUMAN)
+        .values(**values)
+        .returning(Item)
+        .execution_options(synchronize_session=False)
+    )
+
+    async with AsyncSessionLocal() as session:
+        row = (await session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            raise await _conflict(session, uuid.UUID(item_id), reviewer)
         if body.action == "approve":
-            row.status = "approved"
             # Auto-learn: save approved draft to KB
             try:
                 import os
@@ -168,19 +242,7 @@ async def review_item(item_id: str, body: ApproveRequest):
             except Exception as learn_err:
                 import logging
                 logging.getLogger(__name__).error(f"[AUTOLEARN] Failed: {learn_err}")
-        elif body.action == "reject":
-            row.status = "rejected"
-        elif body.action == "edit":
-            if not body.edited_response:
-                raise HTTPException(status_code=400, detail="edited_response required for action=edit")
-            row.draft_response = body.edited_response
-            row.status = "approved"
-        else:
-            raise HTTPException(status_code=400, detail="action must be approve | reject | edit")
-
-        row.updated_at = datetime.utcnow()
         await session.commit()
-        await session.refresh(row)
         return _row_to_response(row)
 
 

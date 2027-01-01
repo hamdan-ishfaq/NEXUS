@@ -35,6 +35,7 @@ jobs:
     env:
       SECRET_KEY: ci-test-secret-key-at-least-32-characters-long
       DATABASE_URL: postgresql+asyncpg://nexus:nexus_password@localhost:5432/nexus_db
+      NEXUS_TEST_DATABASE_URL: postgresql+asyncpg://nexus:nexus_password@localhost:5432/nexus_db
       REDIS_URL: redis://localhost:6379/0
       GROK_API_KEY: test-key-not-used-in-unit-tests
       ALLOWED_ORIGINS: http://localhost:5173
@@ -76,6 +77,10 @@ jobs:
       - name: Install
         working-directory: frontend
         run: npm ci
+      - name: Test
+        working-directory: frontend
+        run: npm test
+
       - name: Build
         working-directory: frontend
         run: npm run build
