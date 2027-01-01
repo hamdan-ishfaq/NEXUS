@@ -253,8 +253,10 @@ throwaway one. Frontend tests: `cd frontend && npm test`.
   business; Mailgun and SendGrid use their own signatures. Timestamps older than 5 minutes
   and repeated requests are refused. A webhook without a configured key is switched off.
 - Share links are random, read-only, limited to one business and expire after at most 90 days.
-  Anyone who has the link sees recent message previews and drafts. The web server's own
-  access log contains the link, so protect those logs.
+  Anyone who has the link sees recent message previews and drafts. Tokens are removed from
+  the backend's logs; a proxy in front of it may still log them.
+- The knowledge base URL crawl fetches public `http`/`https` addresses only, checks every
+  redirect, and limits size and time.
 - The Gmail mailbox belongs to the business in `WEBHOOK_DEFAULT_BUSINESS_ID`; only its
   members can use the Gmail routes.
 

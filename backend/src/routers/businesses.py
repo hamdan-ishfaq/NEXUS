@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from src.auth import get_business_access, get_current_user
 from src.db import AsyncSessionLocal, Business, BusinessUser, KBDoc, User, UserRole
+from src.services.safe_fetch import fetch_public_page
 from src.webhook_auth import business_webhook_key
 
 logger = logging.getLogger(__name__)
@@ -162,7 +163,6 @@ async def crawl_url_to_kb(
     body: CrawlURLRequest, business: Business = Depends(get_business_access)
 ):
     """Crawl a URL and add its content to the KB."""
-    import httpx as _httpx
     from bs4 import BeautifulSoup as _BS
     from pathlib import Path
 
@@ -170,10 +170,8 @@ async def crawl_url_to_kb(
 
     # Crawl the URL
     try:
-        async with _httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
-            resp = await client.get(body.url, headers={"User-Agent": "NEXUS-Bot/1.0"})
-            resp.raise_for_status()
-        soup = _BS(resp.text, "html.parser")
+        _, page = await fetch_public_page(body.url)
+        soup = _BS(page, "html.parser")
         # Remove scripts, styles, nav
         for tag in soup(["script", "style", "nav", "footer", "header"]):
             tag.decompose()
