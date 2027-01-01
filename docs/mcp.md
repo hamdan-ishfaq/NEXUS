@@ -44,6 +44,59 @@ What the code guarantees, whatever the model says:
 - A server that is down does not stop the message; the reply then says what is not known.
 - A server with a token needs `https`, and redirects are not followed.
 
+### A document search
+
+A `read` tool whose name ends in `_search` is a document search. It takes `query` (and
+optionally `limit`) and answers with JSON:
+
+```json
+{"status": "ok", "results": [{"text": "…", "source": "handbook.pdf", "location": "page 4", "score": 0.82}]}
+{"status": "insufficient_evidence", "results": []}
+```
+
+What the code does with it, whatever the model says:
+
+- `ok` with at least one passage that has a `text` and a `source`: the passages go to the writer,
+  and the review screen shows each with its source and location under **Looked up**.
+- `insufficient_evidence`, a server that is down, an error, or any other answer: the message goes
+  to a person, also when automatic replies are on.
+- If no search returned a passage for that message, the model writes no reply. The draft is a
+  fixed English text ("... A colleague will check it and reply to you.") for the reviewer to edit.
+  This also happens when other look-ups worked, so their facts are not in the draft; they are
+  still shown beside it.
+- If one search found passages and another did not, the model writes the draft from what was
+  found, and the message still goes to a person. Check that draft: the code cannot tell whether
+  free text went beyond the passages.
+- A search result does not count as the look-up that allows an action to be proposed.
+- With a document search configured, the research step runs for every message except documents,
+  which costs at least one more model call.
+
+The guarantee starts when the search is called or found to be down. Which questions to search for
+is the model's choice; if it does not search, the usual checks apply.
+
+#### Connecting HERMES
+
+[HERMES](https://github.com/hamdan-ishfaq/HERMES) offers `hermes_search` over streamable HTTP
+(this needs a HERMES version with `--http`). Start it with a token and the one user whose
+documents may be searched:
+
+```bash
+HERMES_MCP_TOKEN=<16+ random characters> HERMES_MCP_USER_ID=1 uv run python -m src.mcp.server --http
+```
+
+Then give NEXUS (API and worker) in `backend/.env`:
+
+```bash
+MCP_SERVERS='[{"business_id": "<your business id>", "name": "HERMES", "url": "http://127.0.0.1:8765/mcp", "token": "<the same token>", "read": ["hermes_search"]}]'
+```
+
+A token over plain `http` is accepted only with `ENVIRONMENT=development` or `test`; otherwise
+put HERMES behind `https`. `MCP_SERVERS` replaces the demo's sample shop for that business.
+
+NEXUS is tested against a stand-in that follows the contract (`backend/evals/fake_search.py`,
+also runnable on its own: `python -m evals.fake_search insufficient`), not against a running
+HERMES.
+
 Limits: streamable HTTP servers only, set by the operator (not in the dashboard), and a tool's
 answer is cut after 2,000 characters. What a tool returns is shown to the model, so connect only
 servers you trust.

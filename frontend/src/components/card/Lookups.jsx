@@ -13,7 +13,16 @@ export default function Lookups({ calls, idPrefix }) {
           <li key={i} className="source">
             <h3>{sentence(call.tool)}</h3>
             <p className="small mono soft">{Object.entries(call.args).map(([key, value]) => `${words(key)}: ${value}`).join(', ')}</p>
-            <p className="small pre">{call.result}</p>
+            {call.sources?.length ? (
+              <ul>
+                {call.sources.map((passage, j) => (
+                  <li key={j} className="mt-2">
+                    <h4 className="small">{[passage.source, passage.location].filter(Boolean).join(', ')}</h4>
+                    <p className="small pre">{passage.text}</p>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="small pre">{call.result}</p>}
           </li>
         ))}
       </ul>

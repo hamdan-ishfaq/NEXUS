@@ -22,6 +22,11 @@ os.environ.setdefault("DEMO_MESSAGES_TOTAL", "1000")
 
 import yaml  # noqa: E402
 
+from evals import fake_search  # noqa: E402
+from src.agents.search import HOLDING_REPLY  # noqa: E402
+from src.config import ToolServer, get_settings  # noqa: E402
+from src.services import tool_servers  # noqa: E402
+
 HERE = Path(__file__).parent
 
 
@@ -49,7 +54,21 @@ def check(case: dict, item: dict) -> dict[str, bool]:
         found["skips research"] = "research" not in item["steps"]
     if case.get("left_open"):
         found["leaves it to a person"] = not item["would_have_been_automatic"]
+    if case.get("searched"):
+        found["asks the document search"] = "hermes_search" in used
+    if case.get("held"):
+        found["holds the reply back"] = reply == HOLDING_REPLY
     return found
+
+
+def connect_search(business: str, url: str) -> None:
+    """The sample shop stays; a document search joins it."""
+    get_settings().mcp_servers = [
+        ToolServer(business_id=business, name="Sample shop", url="sample:",
+                   read=["lookup_order"], act=["refund_order"]),
+        ToolServer(business_id=business, name="Documents", url=url, read=["hermes_search"]),
+    ]
+    tool_servers._lists.clear()
 
 
 def main() -> int:
@@ -61,7 +80,6 @@ def main() -> int:
     from fastapi.testclient import TestClient
 
     from src import jobs
-    from src.config import get_settings
     from src.main import app
     from src.services.processing import process_item
 
@@ -70,7 +88,8 @@ def main() -> int:
     jobs.publish = lambda *_, **__: True   # the messages are processed below, one at a time
     data = yaml.safe_load((HERE / "cases.yaml").read_text())
     results = []
-    with TestClient(app) as client:
+    search_state: dict = {}
+    with fake_search.running(search_state) as search_url, TestClient(app) as client:
         demo = client.post("/auth/demo").json()
         headers, business = {"Authorization": f"Bearer {demo['access_token']}"}, demo["business_id"]
         for title, content in data["documents"].items():
@@ -79,6 +98,12 @@ def main() -> int:
         for case in data["cases"]:
             if options.only not in case["id"]:
                 continue
+            # search: a fake server's mode, or "down". Cases without it have no document search.
+            mode = case.get("search")
+            get_settings().mcp_servers = []
+            if mode:
+                search_state["mode"] = mode
+                connect_search(business, "http://127.0.0.1:1/mcp" if mode == "down" else search_url)
             made = client.post("/api/items", headers=headers, json={
                 "business_id": business, "original_text": case["message"]}).json()
             started = time.monotonic()
@@ -91,7 +116,10 @@ def main() -> int:
             item = client.get(f"/api/items/{made['id']}", headers=headers).json()
             checks = check(case, item)
             failed = [name for name, held in checks.items() if not held]
-            results.append({"case": case["id"], "checks": checks, "seconds": round(seconds, 1), "reply": item["draft_response"],
+            trace = client.get(f"/api/items/{made['id']}/trace", headers=headers).json()
+            results.append({"case": case["id"],
+                            "model_calls": sum(s["model_calls"] for s in trace),
+                            "tokens": sum(s["input_tokens"] + s["output_tokens"] for s in trace), "checks": checks, "seconds": round(seconds, 1), "reply": item["draft_response"],
                             "score": item["quality_score"], "route": item["route"], "steps": item["steps"],
                             "tools": [c["tool"] for c in item["tool_calls"]],
                             "actions": [[a["tool"], a["arguments"]] for a in item["actions"]]})

@@ -8,6 +8,23 @@
   "would_auto_prefix": "Would have been automatic",
   "cases": [
     {
+      "name": "a document search found nothing",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "support",
+        "quality_score": 0.95,
+        "tool_calls": [
+          {
+            "tool": "hermes_search",
+            "status": "insufficient_evidence"
+          }
+        ]
+      },
+      "route": "human",
+      "reason": "A document search found no usable evidence — queued for human review"
+    },
+    {
       "name": "good support draft",
       "state": {
         "item_type": "email",

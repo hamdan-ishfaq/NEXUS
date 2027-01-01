@@ -25,7 +25,8 @@ from src.agents.routing import flagged_would_auto
 from src.auth import get_current_user, require_item_access, require_member
 from src.config import get_settings
 from src.db import (
-    AsyncSessionLocal, Item, ItemAction, ItemEvent, ItemStatus, ItemType, Outbox, ReviewAction, User, get_db,
+    AgentTrace, AsyncSessionLocal, Item, ItemAction, ItemEvent, ItemStatus, ItemType, Outbox,
+    ReviewAction, User, get_db,
 )
 from src.services.intake import external_key, save_item
 from src.services.kb_service import add_document
@@ -101,6 +102,18 @@ class ApproveRequest(BaseModel):
     action: str          # "approve" | "reject" | "edit"
     edited_response: Optional[str] = Field(default=None, max_length=MAX_DRAFT_CHARS)
     approved_actions: list[uuid.UUID] = []  # proposed actions to carry out; all others are declined
+
+
+class TraceStep(BaseModel):
+    step: str
+    status: str                 # done | error
+    duration_ms: int
+    model_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    models: list[str] = []
+    tools: list[dict] = []      # tool, ms, ok
+    error: Optional[str] = None
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -227,6 +240,18 @@ async def get_item(item_id: uuid.UUID):
         if not row:
             raise HTTPException(status_code=404, detail="Item not found")
         return (await _responses(session, [row]))[0]
+
+
+@router.get("/{item_id}/trace", response_model=list[TraceStep],
+            dependencies=[Depends(require_item_access)])
+async def get_trace(item_id: uuid.UUID):
+    """What each processing step cost, in order. Failed and repeated attempts are included."""
+    async with AsyncSessionLocal() as session:
+        rows = (await session.execute(
+            select(AgentTrace).where(AgentTrace.item_id == item_id).order_by(AgentTrace.created_at)
+        )).scalars()
+        return [TraceStep(**{**(row.output_data or {}), "step": row.agent_name, "status": row.status,
+                             "duration_ms": row.duration_ms or 0, "error": row.error}) for row in rows]
 
 
 @router.post("/{item_id}/retry", response_model=ItemResponse,

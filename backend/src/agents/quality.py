@@ -9,6 +9,7 @@ import time
 
 from src.agents.agent_base import parse_json_response, run_agent_loop
 from src.agents.answers import QualityAnswer
+from src.agents import search
 from src.agents.errors import raise_if_temporary
 from src.agents.evidence import proposals, tool_results
 from src.agents.state import AgentState
@@ -77,6 +78,10 @@ def quality_agent(state: AgentState) -> AgentState:
     logger.info(f"[QUALITY] item_id={state['item_id']} retry={retry}")
 
     state["current_agent"] = "quality"
+
+    if state.get("draft_response") == search.HOLDING_REPLY:
+        state.update(quality_score=None, quality_critique="", verdict="needs_person", missing="")
+        return state
 
     if not state.get("draft_response"):
         logger.warning("[QUALITY] No draft to evaluate — forcing to human")

@@ -46,7 +46,9 @@ Drafts are written from your knowledge base, and the writer is asked to cite the
 | Hybrid BM25 + FAISS RAG (Cohere reranking when `COHERE_API_KEY` is set) | ✅ |
 | Agents use a business's own systems over MCP; refunds and other changes wait for a person ([docs/mcp.md](docs/mcp.md)) | ✅ |
 | NEXUS as an MCP server for Claude Desktop, Cursor and others | ✅ |
-| Evaluation with the real models ([docs/evaluation.md](docs/evaluation.md)) | ✅ |
+| Evaluation: scripted behaviour checks in CI, a small real-model run by hand ([docs/evaluation.md](docs/evaluation.md)) | ✅ |
+| Document search over MCP: sources shown; no evidence or server down sends the message to a person ([docs/mcp.md](docs/mcp.md)) | ✅ |
+| Per-message trace: steps, tool calls, tokens, time (`GET /api/items/{id}/trace`) | ✅ |
 | Gmail IMAP polling + SMTP replies (off by default) | ✅ |
 | Background workers with checkpoints, retries and an outbox | ✅ |
 | Conversation memory (same sender, same business) | ✅ |
@@ -78,7 +80,7 @@ Inbound Email / Ticket / Document
            │
     ┌──────▼──────┐
     │  RESEARCH   │  the business's own tools over MCP; may propose an action
-    └──────┬──────┘  skipped when the documents are enough
+    └──────┬──────┘  skipped when the documents are enough and no search server is connected
            │
     ┌──────▼──────┐
     │    DRAFT    │  KB-grounded response with customer history
@@ -346,6 +348,7 @@ POST /api/stream/process     — save a message and stream its progress (SSE)
 GET  /api/stream/{item_id}   — follow an item again (?after=<event id>)
 PATCH /api/items/{id}        — approve / edit / reject a draft
 POST /api/items/{id}/retry   — queue a failed item again
+GET  /api/items/{id}/trace   — time, tokens and tool calls of each step
 POST /api/items/{id}/delivery — send a held, failed or unclear reply, or mark it sent
 POST /api/businesses/{id}/kb          — add KB document
 POST /api/businesses/{id}/kb/crawl    — crawl URL into KB

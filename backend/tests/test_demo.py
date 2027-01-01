@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 
 from src import syncdb
 from src.config import get_settings
-from src.db import Business, Item, User
+from src.db import AgentTrace, Business, Item, User
 from src.services.demo import delete_expired
 
 
@@ -73,6 +73,8 @@ def test_only_expired_demo_workspaces_are_removed(client, demo, tenants):
     item_id = _send(client, old, old_headers).json()["id"]
     long_ago = datetime.now(timezone.utc) - timedelta(days=2)
     with syncdb.session() as session:
+        session.add(AgentTrace(item_id=uuid.UUID(item_id), business_id=uuid.UUID(old["business_id"]),
+                               agent_name="triage", status="done"))
         real = session.execute(select(User).where(User.email == tenants[0].email)).scalar_one()
         session.execute(update(User).where(User.id.in_([uuid.UUID(old["user_id"]), real.id]))
                         .values(created_at=long_ago))

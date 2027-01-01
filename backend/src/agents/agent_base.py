@@ -6,7 +6,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 
+from src.agents import trace
 from src.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -110,6 +112,7 @@ def run_agent_loop(
     for iteration in range(1, max_iterations + 1):
         last = iteration == max_iterations or not tools
         response = _invoke(messages, [*tools, submit], submit_only=last, fast=fast)
+        trace.model_call(response)
         messages.append(response)
         calls = response.tool_calls
         others = [call for call in calls if call["name"] != SUBMIT]
@@ -128,11 +131,14 @@ def run_agent_loop(
                 result = f"Tool '{call['name']}' not available."
             else:
                 logger.info(f"[{agent_name}] Calling tool: {call['name']}")
+                started, ok = time.monotonic(), True
                 try:
                     result = str(tool_map[call["name"]].invoke(call["args"]))
                 except Exception as e:
+                    ok = False
                     result = f"Tool error: {e}"
                     logger.error(f"[{agent_name}] Tool {call['name']} failed: {e}")
+                trace.tool_call(call["name"], round((time.monotonic() - started) * 1000), ok)
                 log.append({"tool": call["name"], "args": call["args"], "result": result[:500]})
             messages.append(ToolMessage(content=result, tool_call_id=call["id"]))
 

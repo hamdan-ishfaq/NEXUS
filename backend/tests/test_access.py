@@ -46,6 +46,7 @@ CROSS = {
     ("GET", "/api/items"): {"params": {"business_id": "{biz}"}},
     ("POST", "/api/items"): {"json": {"business_id": "{biz}", "original_text": "x"}},
     ("GET", "/api/items/{item_id}"): {},
+    ("GET", "/api/items/{item_id}/trace"): {},
     ("PATCH", "/api/items/{item_id}"): {"json": {"action": "approve"}},
     ("POST", "/api/items/{item_id}/retry"): {},
     ("POST", "/api/items/{item_id}/delivery"): {"json": {"action": "send"}},
