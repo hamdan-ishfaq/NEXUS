@@ -26,7 +26,7 @@ from src.agents.errors import is_temporary, retry_after
 from src.agents.graph import build_graph, initial_state
 from src.agents.routing import AUTO, flagged_would_auto
 from src.config import get_settings
-from src.db import Item, ItemCategory, ItemAction, ItemEvent, ItemStatus
+from src.db import AgentTrace, Item, ItemCategory, ItemAction, ItemEvent, ItemStatus
 from src.services.outbox import outgoing_message
 
 logger = logging.getLogger(__name__)
@@ -168,9 +168,20 @@ def process_item(item_id: str) -> str:
                 })
             session.commit()
 
+    def on_trace(name, milliseconds, record, error):
+        try:
+            with syncdb.session() as session:
+                session.add(AgentTrace(
+                    item_id=item.id, business_id=item.business_id, agent_name=name,
+                    status="error" if error else "done", duration_ms=milliseconds,
+                    output_data=record, error=type(error).__name__ if error else None))
+                session.commit()
+        except Exception:
+            logger.warning("[WORKER] Could not store the trace of %s", item.id, exc_info=True)
+
     try:
         with _heartbeat(item.id, token), checkpointer() as saver:
-            graph = build_graph(saver, on_step)
+            graph = build_graph(saver, on_step, on_trace)
             config = thread(item.id)
             snapshot = graph.get_state(config)
             if not snapshot.values:

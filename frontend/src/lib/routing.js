@@ -8,6 +8,9 @@ export function decideRoute(state) {
   if (state.research_mode === 'document' || state.category === 'document' || state.item_type === 'document') {
     return ['human', 'Document extraction — human review required for accuracy']
   }
+  if (state.tool_calls?.some(call => call.status === 'insufficient_evidence' || call.status === 'unavailable')) {
+    return ['human', 'A document search found no usable evidence — queued for human review']
+  }
   const score = state.quality_score
   if (typeof score !== 'number' || Number.isNaN(score)) {
     return ['human', 'Quality score missing — queued for human review']

@@ -12,10 +12,12 @@ Flow:
 """
 from __future__ import annotations
 import logging
+import time
 
 from langgraph.graph import StateGraph, END
 from langgraph.types import interrupt
 
+from src.agents         import trace
 from src.agents.state   import AgentState
 from src.agents.triage  import triage_agent
 from src.agents.context import context_agent
@@ -27,6 +29,7 @@ from src.agents.routing import (
 )
 from src.config import get_settings
 from src.services.slack_service import notify_human_review
+from src.services.tool_servers import has_search
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +119,9 @@ def review_node(state: AgentState) -> dict:
 def after_context(state: AgentState) -> str:
     """Research costs the most, so it runs only when the passages cannot be enough."""
     is_document = "document" in (state.get("item_type"), state.get("category"))
+    # A connected document search may hold what the local passages do not.
+    if not is_document and has_search(state["business_id"]):
+        return "research"
     if is_document or state.get("needs_lookup") is not False or not state.get("kb_passages"):
         return "research"
     return "draft"
@@ -133,10 +139,11 @@ NODES = {
 
 
 
-def build_graph(checkpointer=None, on_step=None):
+def build_graph(checkpointer=None, on_step=None, on_trace=None):
     """
     on_step(name, state_or_None) is called when a step starts (None) and when it
     ends (its result). It drives the live progress and the lease check.
+    on_trace(name, milliseconds, record, error) gets what each step cost.
     """
     graph = StateGraph(AgentState)
 
@@ -144,7 +151,15 @@ def build_graph(checkpointer=None, on_step=None):
         def run(state: AgentState):
             if on_step:
                 on_step(name, None)
-            result = node(state)
+            record, started, error = trace.start(), time.monotonic(), None
+            try:
+                result = node(state)
+            except Exception as failed:
+                error = failed
+                raise
+            finally:
+                if on_trace:
+                    on_trace(name, round((time.monotonic() - started) * 1000), record, error)
             if on_step:
                 on_step(name, result)
             return result

@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping
 
+from src.agents import search
 from src.config import get_settings
 
 AUTO_CATEGORIES = frozenset({"support", "billing", "sales"})
@@ -32,6 +33,10 @@ def decide_route(state: Mapping[str, Any]) -> tuple[str, str]:
         or state.get("item_type") == "document"
     ):
         return HUMAN, "Document extraction — human review required for accuracy"
+
+    # Before the score: a holding reply has none.
+    if search.gap(state.get("tool_calls")):
+        return HUMAN, "A document search found no usable evidence — queued for human review"
 
     score = state.get("quality_score")
     category = state.get("category")

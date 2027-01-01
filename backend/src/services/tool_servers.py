@@ -4,7 +4,8 @@ The agents' way to a business's own systems, over the Model Context Protocol (MC
 Each business only ever sees the servers configured for it (MCP_SERVERS). Tools under
 "read" are called directly. Tools under "act" change something, so an agent cannot call
 them: its call is recorded as a proposal, and it runs only after a person approved it
-(see actions.py).
+(see actions.py). A "read" tool whose name ends in "_search" is a document search and is
+held to the contract in agents/search.py.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.memory import create_connected_server_and_client_session
 
+from src.agents import search, trace
 from src.config import ToolServer, get_settings
 from src.services import sample_orders
 
@@ -51,6 +53,19 @@ class BusinessTools:
     act: list = field(default_factory=list)
     proposals: list[dict] = field(default_factory=list)
     confirmed: bool = False     # a lookup has succeeded in this run
+    searches: list[dict] = field(default_factory=list)   # document searches, with status and sources
+
+    def searched(self, server: str, tool: str, args: dict, status: str, sources: list) -> str:
+        """Keep the outcome of one search, and return what the agent is told."""
+        text = search.for_model(server, status, sources, MAX_RESULT)
+        self.searches.append({"tool": tool, "args": args, "result": text,
+                              "status": status, "sources": sources})
+        return text
+
+
+def has_search(business_id) -> bool:
+    """Is a document search server configured? Reads the settings only, calls nothing."""
+    return any(search.is_search(name) for server in servers_for(business_id) for name in server.read)
 
 
 def servers_for(business_id) -> list[ToolServer]:
@@ -99,7 +114,8 @@ def _tools(server: ToolServer) -> list[types.Tool]:
     return tools
 
 
-def call(server: ToolServer, tool: str, arguments: dict, reference: str | None = None) -> Answer:
+def call(server: ToolServer, tool: str, arguments: dict, reference: str | None = None,
+         limit: int = MAX_RESULT) -> Answer:
     """
     Call a tool once. Raises NotReached when the call was never made; any other exception
     means it may have been carried out. The reference lets a server recognise a repeat.
@@ -113,7 +129,7 @@ def call(server: ToolServer, tool: str, arguments: dict, reference: str | None =
             meta = {"reference": reference} if reference else None
             result = await session.call_tool(tool, arguments, meta=meta)
             text = "\n".join(part.text for part in result.content if isinstance(part, types.TextContent))
-            return Answer(text[:MAX_RESULT] or "(no answer text)", bool(result.isError))
+            return Answer(text[:limit] or "(no answer text)", bool(result.isError))
 
     try:
         return _run(work)
@@ -129,9 +145,26 @@ def _reader(server: ToolServer, tool: types.Tool, found: BusinessTools) -> Struc
             answer = call(server, tool.name, arguments)
         except Exception:
             logger.warning("[MCP] %s.%s failed", server.name, tool.name, exc_info=True)
+            trace.tool_failed()
             return f"{server.name} could not be reached, so this is unknown."
         found.confirmed = found.confirmed or not answer.is_error
         return answer.text
+    return StructuredTool(name=tool.name, description=tool.description or tool.name,
+                          args_schema=tool.inputSchema, func=run)
+
+
+def _searcher(server: ToolServer, tool: types.Tool, found: BusinessTools) -> StructuredTool:
+    def run(**arguments) -> str:
+        # A search does not set "confirmed": finding a passage does not prove an order exists.
+        try:
+            answer = call(server, tool.name, arguments, limit=search.MAX_ANSWER)
+            status, sources = (search.UNAVAILABLE, []) if answer.is_error else search.read_answer(answer.text)
+        except Exception:
+            logger.warning("[MCP] %s.%s failed", server.name, tool.name, exc_info=True)
+            status, sources = search.UNAVAILABLE, []
+        if status == search.UNAVAILABLE:
+            trace.tool_failed()
+        return found.searched(server.name, tool.name, arguments, status, sources)
     return StructuredTool(name=tool.name, description=tool.description or tool.name,
                           args_schema=tool.inputSchema, func=run)
 
@@ -163,11 +196,15 @@ def tools_for(business_id) -> BusinessTools:
             tools = {tool.name: tool for tool in _tools(server)}
         except Exception:
             logger.warning("[MCP] %s is not available", server.name, exc_info=True)
-            continue
+            tools = {}
         for name in [name for name in server.act if name in tools and name not in taken]:
             found.act.append(_proposer(server, tools[name], found))
         for name in [name for name in server.read
                      if name in tools and name not in taken and name not in server.act]:
-            found.read.append(_reader(server, tools[name], found))
+            make = _searcher if search.is_search(name) else _reader
+            found.read.append(make(server, tools[name], found))
+        for name in server.read:   # a search that is down or gone must not go unnoticed
+            if search.is_search(name) and name not in tools and name not in taken:
+                found.searched(server.name, name, {}, search.UNAVAILABLE, [])
         taken |= {*server.act, *server.read} & set(tools)
     return found
