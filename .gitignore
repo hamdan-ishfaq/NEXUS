@@ -53,3 +53,8 @@ coverage.xml
 .vscode/
 .idea/
 *.swp
+
+# Browser tests
+frontend/test-results/
+frontend/test-results-kb/
+frontend/playwright-report/

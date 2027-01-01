@@ -66,6 +66,13 @@ class ItemResponse(BaseModel):
     delivery: Optional[dict] = None      # the outgoing reply, once decided
     sending_enabled: bool = False
     notice: Optional[str] = None         # something the reviewer should know; the action itself succeeded
+    source: Optional[str] = None         # where it came from: api, stream, gmail, upload ...
+    subject: Optional[str] = None
+    passages: list[dict] = []            # the knowledge base passages the writer was given
+    critique: Optional[str] = None       # what the quality check objected to
+    original_draft: Optional[str] = None  # the draft before a person reviewed it
+    resolved_at: Optional[datetime] = None
+    reviewed_by: Optional[str] = None    # the reviewer's e-mail address
 
 
 class DeliveryRequest(BaseModel):
@@ -100,12 +107,26 @@ def _row_to_response(row: Item) -> ItemResponse:
         processing_error=row.processing_error,
         sender_email=row.sender_email,
         sending_enabled=get_settings().outbound_sending_enabled,
+        source=row.source,
+        subject=row.subject,
+        passages=[{"source": p.get("source") or "Document", "text": p.get("text") or ""}
+                  for p in row.kb_passages or []],
+        critique=row.quality_critique or None,
+        original_draft=row.original_draft_response,
+        resolved_at=row.resolved_at,
     )
 
 
 async def _responses(session: AsyncSession, rows) -> list[ItemResponse]:
     """Items with their finished steps and delivery status."""
     items = {row.id: _row_to_response(row) for row in rows}
+    reviewers = {row.id: row.reviewed_by for row in rows if row.reviewed_by}
+    if reviewers:
+        emails = dict((await session.execute(
+            select(User.id, User.email).where(User.id.in_(set(reviewers.values())))
+        )).all())
+        for item_id, user_id in reviewers.items():
+            items[item_id].reviewed_by = emails.get(user_id)
     if items:
         events = await session.execute(
             select(ItemEvent.item_id, ItemEvent.data)
@@ -122,7 +143,7 @@ async def _responses(session: AsyncSession, rows) -> list[ItemResponse]:
         for message in messages.scalars():
             items[message.item_id].delivery = {
                 "status": message.status, "to": message.to_address,
-                "error": message.last_error,
+                "error": message.last_error, "sent_at": message.sent_at,
             }
     return list(items.values())
 

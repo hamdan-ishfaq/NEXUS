@@ -9,6 +9,22 @@
 
 ---
 
+## Screenshots
+
+The public start page: a worked example with invented data and stored model answers. The routing decision is computed live by the same rules as the backend.
+
+![Start page with a sample message, its sources and the decision](docs/images/start.png)
+
+Review: message, draft, the passages from your documents and the decision side by side.
+
+![Review screen](docs/images/review.png)
+
+History: who decided, and what happened to the reply.
+
+![Message history with an unclear delivery](docs/images/history.png)
+
+The model in these screenshots is a stub, not a real language model.
+
 ## What It Does
 
 NEXUS takes in messages (Gmail, webhooks, the API, the dashboard), saves each one, and runs it through a 5-agent LangGraph pipeline in a background worker. The result is either:
@@ -96,7 +112,7 @@ Embeddings:   all-MiniLM-L6-v2 (sentence-transformers, CPU; installed by the `ml
 Database:     PostgreSQL 15 (Docker)
 Queue/cache:  Redis 7 (Docker)
 Auth:         JWT (python-jose) + bcrypt (passlib 4.0.1)
-Frontend:     React + Vite + Tailwind + Framer Motion + Three.js + Recharts
+Frontend:     React + Vite + Tailwind
 Observability: LangSmith
 Email:        Gmail IMAP + SMTP (App Password)
 Notifications: Slack Incoming Webhooks
@@ -134,16 +150,19 @@ nexus/
 ├── frontend/
 │   └── src/
 │       ├── pages/
-│       │   ├── Dashboard.jsx    # 6-tab ops dashboard
+│       │   ├── start/           # Public start page with the worked example
+│       │   ├── Dashboard.jsx    # App shell and navigation
+│       │   ├── ReviewPage.jsx   # Queue and the message being decided
+│       │   ├── ComposePage.jsx, DocumentsPage.jsx, HistoryPage.jsx
 │       │   ├── AuthPage.jsx     # Login/register
-│       │   └── SharePage.jsx    # Public read-only view
-│       └── components/
-│           ├── PipelineCard.jsx         # Live agent animation
-│           ├── Analytics.jsx            # 4 Recharts
-│           ├── GmailPanel.jsx           # Gmail connect/poll
-│           ├── KBPanel.jsx              # KB upload + URL crawl
-│           ├── DocumentIntelligence.jsx # PDF risk analysis
-│           └── SharePanel.jsx           # Shareable link gen
+│       │   └── ShareView.jsx    # Public read-only view
+│       ├── components/
+│       │   ├── PipelineCard.jsx         # One message: draft, sources, decision
+│       │   ├── Tour.jsx                 # First-run guided path
+│       │   ├── Analytics.jsx            # Results
+│       │   ├── GmailPanel.jsx, SharePanel.jsx
+│       │   └── KBPanel.jsx, DocumentIntelligence.jsx
+│       └── lib/routing.js       # Copy of the routing rules for the start page
 ├── docker-compose.yml
 └── data/kb/                 # saved KB documents and their indexes (gitignored)
 ```
@@ -229,8 +248,9 @@ npm install
 npm run dev -- --host
 ```
 
-Open `http://localhost:5173` — register an account and start processing. Registering creates
-your own business; the SAMPLE button fills in a demo message.
+Open `http://localhost:5173`. The start page needs no account. Creating a workspace creates
+your own business; "Load sample data" adds two invented documents and three messages (they go
+through your model like real ones), and a guided tour walks through one message.
 
 ### 6. Demo an inbound webhook
 
@@ -257,7 +277,19 @@ cd backend && pytest
 
 The review tests in `tests/test_item_review.py` run only when `NEXUS_TEST_DATABASE_URL` is
 set. They **drop and rebuild the `public` schema** of that database, so point it at a
-throwaway one. Frontend tests: `cd frontend && npm test`.
+throwaway one. Frontend tests and lint: `cd frontend && npm test && npm run lint`.
+
+The routing rules exist twice (`backend/src/agents/routing.py` and `frontend/src/lib/routing.js`);
+both test suites read `backend/tests/fixtures/routing_cases.json`.
+
+Browser tests run the real API, worker, scheduler and dev server with a stub model
+(`backend/tests/demo_stub.py`). They need PostgreSQL, Redis and the backend installed:
+
+```bash
+cd frontend
+npx playwright install chromium
+DATABASE_URL=... REDIS_URL=... PYTHON=../backend/.venv/bin/python npm run e2e
+```
 
 ---
 
@@ -307,7 +339,7 @@ POST /webhook/generic/{id}   — ingest from any webhook source (signed)
 2. Go to Google Account → Security → App Passwords
 3. Generate an app password for "Mail"
 4. Add to `.env` as `GMAIL_APP_PASSWORD`
-5. Connect via the GMAIL tab in the dashboard
+5. Check it under Connections (shown only to the business in `WEBHOOK_DEFAULT_BUSINESS_ID`)
 
 The scheduler polls every 5 minutes and only processes emails whose From address is exactly on the allow-list (`ALLOWED_SENDERS` in `services/gmail_service.py`); other emails are untouched. This is a filter, not proof of who wrote: a From header can be forged. An email is marked read only after it is saved.
 
@@ -315,7 +347,7 @@ The scheduler polls every 5 minutes and only processes emails whose From address
 
 ## Shareable Client Dashboard
 
-Generate a read-only link from the SHARE tab and send it to clients during sales calls. They see live automation stats, recent items, and pipeline performance — no login required, auto-refreshes every 10 seconds.
+Generate a read-only link under Connections and send it to clients during sales calls. They see live automation stats, recent items, and pipeline performance — no login required, auto-refreshes every 10 seconds.
 
 ---
 
