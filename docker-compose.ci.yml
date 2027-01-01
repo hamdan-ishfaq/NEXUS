@@ -1,0 +1,8 @@
+# CI only: the real worker with a stand-in for the language model.
+services:
+  worker:
+    command: celery -A stub_worker worker --loglevel=info --concurrency=2
+    environment:
+      PYTHONPATH: /app:/app/tests
+    volumes:
+      - ./backend/tests:/app/tests:ro

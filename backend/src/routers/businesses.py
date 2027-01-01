@@ -19,7 +19,9 @@ from sqlalchemy import select
 
 from src.auth import get_business_access, get_current_user
 from src.db import AsyncSessionLocal, Business, BusinessUser, KBDoc, User, UserRole
-from src.services.kb_service import KB_INDEX_FAILED, KB_REMOVE_FAILED, add_document, remove_document
+from src.services.kb_service import (
+    KB_INDEX_FAILED, KB_REMOVE_FAILED, add_document, document_text, remove_document,
+)
 from src.services.safe_fetch import fetch_public_page
 from src.webhook_auth import business_webhook_key
 
@@ -129,6 +131,7 @@ async def add_kb_doc(body: AddKBDocRequest, business: Business = Depends(get_bus
             filename=filename,
             source_type=body.doc_type,
             chunk_count=0,
+            content=document_text(body.title, body.content),
         )
         session.add(doc)
         # The row is committed only after the document is indexed.
@@ -187,6 +190,7 @@ async def crawl_url_to_kb(
             )
             session.add(doc)
         doc.source_type = body.doc_type
+        doc.content = document_text(title, text)
         doc_id = doc.id
         await _index_or_refuse(business_id, filename, title, text)
         await session.commit()

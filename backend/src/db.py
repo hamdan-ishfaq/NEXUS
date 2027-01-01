@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
 
+from src.config import async_database_url
+
 
 class Base(DeclarativeBase):
     pass
@@ -251,6 +253,7 @@ class KBDoc(Base):
     filename    = Column(String(255), nullable=False)
     source_type = Column(String(50), nullable=False, default="upload")  # upload / approved
     chunk_count = Column(Integer, default=0, nullable=False)
+    content     = Column(Text, nullable=True)  # title, blank line, text; restores a wiped disk
     created_at  = Column(TIMESTAMP(timezone=True), default=datetime.utcnow, nullable=False)
 
     business = relationship("Business", back_populates="kb_docs")
@@ -264,7 +267,9 @@ async_session_maker = None
 
 async def init_db(database_url: str) -> None:
     global engine, async_session_maker
-    engine = create_async_engine(database_url, echo=False, future=True)
+    # pre_ping: a database that sleeps when idle (Neon) drops pooled connections.
+    engine = create_async_engine(async_database_url(database_url), echo=False, future=True,
+                                 pool_pre_ping=True)
     async_session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 

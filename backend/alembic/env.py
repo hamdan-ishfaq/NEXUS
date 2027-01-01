@@ -9,15 +9,15 @@ from alembic import context
 
 # Import all models so Alembic can see them
 from src.db import Base  # noqa: F401
-from src.config import get_settings
+from src.config import async_database_url, get_settings
 
 config = context.config
 settings = get_settings()
 
 # Override sqlalchemy.url from environment
-config.set_main_option("sqlalchemy.url", settings.database_url.replace(
-    "postgresql+asyncpg", "postgresql+asyncpg"
-))
+config.set_main_option(
+    "sqlalchemy.url", async_database_url(settings.database_url).replace("%", "%%")
+)
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

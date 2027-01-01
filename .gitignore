@@ -53,3 +53,7 @@ coverage.xml
 .vscode/
 .idea/
 *.swp
+
+# Local scratch
+.venv-*/
+.models/

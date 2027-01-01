@@ -38,7 +38,7 @@ Drafts are written from your knowledge base, and the writer is asked to cite the
 | Document Intelligence (PDF + risk flags) | ✅ |
 | LangSmith observability | ✅ |
 | JWT auth + multi-tenant isolation | ✅ |
-| Docker + GPU support | ✅ |
+| Docker (CPU only; GPU optional) | ✅ |
 
 ---
 
@@ -88,11 +88,11 @@ Inbound Email / Ticket / Document
 
 ```
 Backend:      FastAPI + Celery + LangGraph 0.6 (PostgreSQL checkpointer) + SQLAlchemy
-LLM:          Groq API: llama-3.3-70b-versatile (triage, research, draft agents),
-              llama-3.1-8b-instant (quality scoring)
+LLM:          Groq API: openai/gpt-oss-120b (triage, research, draft agents; GROQ_MODEL),
+              openai/gpt-oss-20b (quality scoring; GROQ_FAST_MODEL)
               Phi-3-mini 4-bit local fallback (quality scoring only)
 RAG:          FAISS + BM25 (rank_bm25) + Cohere reranking
-Embeddings:   all-MiniLM-L6-v2 (sentence-transformers, CPU; installed by the `ml` extra)
+Embeddings:   all-MiniLM-L6-v2 on ONNX Runtime (CPU)
 Database:     PostgreSQL 15 (Docker)
 Queue/cache:  Redis 7 (Docker)
 Auth:         JWT (python-jose) + bcrypt (passlib 4.0.1)
@@ -100,7 +100,7 @@ Frontend:     React + Vite + Tailwind + Framer Motion + Three.js + Recharts
 Observability: LangSmith
 Email:        Gmail IMAP + SMTP (App Password)
 Notifications: Slack Incoming Webhooks
-GPU:          CUDA 12.1 (RTX 4050, optional — Phi-3 fallback only)
+GPU:          optional, Phi-3 fallback only (`ml` extra, docker-compose.gpu.yml)
 ```
 
 ---
@@ -158,6 +158,18 @@ nexus/
 - Docker + Docker Compose
 - Groq API key (free at console.groq.com — 100k tokens/day)
 
+### Quick start with Docker (no GPU needed)
+
+```bash
+cp backend/.env.example backend/.env   # add GROQ_API_KEY
+docker compose up -d --build           # migrates, then API on :8002, worker, scheduler
+```
+
+Then run the frontend (step 5). Documents in `./data` from an older setup can be copied into
+the new volume with `docker compose cp ./data/. backend:/app/data/`.
+
+Hosting it, with costs and limits: [docs/deployment.md](docs/deployment.md).
+
 ### 1. Clone and configure
 
 ```bash
@@ -174,7 +186,7 @@ DATABASE_URL=postgresql+asyncpg://nexus:nexus_password@localhost:5433/nexus_db
 GROQ_API_KEY=your_groq_key
 COHERE_API_KEY=your_cohere_key          # free tier available
 LANGCHAIN_API_KEY=your_langsmith_key    # optional, for observability
-KB_BASE_PATH=/path/to/nexus/data/kb
+KB_BASE_PATH=../data/kb                  # relative to backend/
 WEBHOOK_DEFAULT_BUSINESS_ID=your_business_uuid
 GMAIL_USER=your@gmail.com
 GMAIL_APP_PASSWORD=your_app_password    # Google Account → 2FA → App Passwords
@@ -205,7 +217,7 @@ docker compose up -d db cache
 cd backend
 python -m venv .venv && source .venv/bin/activate
 pip install uv
-uv pip install -e ".[ml,dev]"
+uv pip install -e ".[dev]"      # add ml for the local Phi-3 fallback (several GB)
 alembic upgrade head
 uvicorn src.main:app --host 0.0.0.0 --port 8002 --reload
 ```
@@ -218,8 +230,7 @@ celery -A src.worker worker --loglevel=info
 celery -A src.worker beat --loglevel=info      # exactly one
 ```
 
-With Docker Compose the `worker` and `scheduler` services do this; run the migrations once
-with `docker compose run --rm backend alembic upgrade head`.
+With Docker Compose the `migrate`, `worker` and `scheduler` services do this.
 
 ### 5. Run frontend
 
@@ -263,7 +274,7 @@ throwaway one. Frontend tests: `cd frontend && npm test`.
 
 ## Security
 
-- Every route needs a login and membership of the business it touches, except `/health`,
+- Every route needs a login and membership of the business it touches, except `/health*`,
   register, login, share links and signed webhooks. A test fails when a new route is not covered.
 - Another business's data answers 404.
 - Login and register are rate limited in Redis.

@@ -27,6 +27,9 @@ def search_kb(query: str, business_id: str) -> str:
     try:
         from pathlib import Path
 
+        from src.services.kb_service import sync_from_database
+
+        sync_from_database(business_id)
         kb_base = os.getenv("KB_BASE_PATH", "/app/data/kb")
         index_path = Path(kb_base) / business_id / "faiss_index"
 
@@ -35,12 +38,9 @@ def search_kb(query: str, business_id: str) -> str:
 
         # Load FAISS index
         from langchain_community.vectorstores import FAISS
-        from langchain_community.embeddings import HuggingFaceEmbeddings
+        from src.services.embeddings import get_embeddings
 
-        embeddings = HuggingFaceEmbeddings(
-            model_name="all-MiniLM-L6-v2",
-            model_kwargs={"device": "cpu"},
-        )
+        embeddings = get_embeddings()
         vs = FAISS.load_local(
             str(index_path), embeddings, allow_dangerous_deserialization=True
         )

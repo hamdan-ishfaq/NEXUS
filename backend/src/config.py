@@ -1,5 +1,7 @@
 import secrets
 from functools import lru_cache
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,6 +26,11 @@ class Settings(BaseSettings):
 
     # Redis
     redis_url: str = "redis://localhost:6380/0"
+
+    # Groq (GROQ_API_KEY). Models are retired now and then: see
+    # https://console.groq.com/docs/deprecations and change these without a code change.
+    groq_model: str = "openai/gpt-oss-120b"       # triage, research, draft
+    groq_fast_model: str = "openai/gpt-oss-20b"   # quality check
 
     # Grok
     grok_api_key: str = ""
@@ -64,6 +71,20 @@ class Settings(BaseSettings):
     requeue_after_seconds: int = 300  # a queued job this old is treated as lost
     send_max_attempts: int = 5
 
+    # One-process demo mode: the API also runs the jobs and the schedule (src/inline.py).
+    run_jobs_in_api: bool = False
+
+    # Seconds between sweeps for stuck work. Every sweep costs Redis commands and
+    # wakes a database that sleeps when idle, see docs/deployment.md.
+    sweep_seconds: int = 30
+
+    # Monitoring
+    log_level: str = "INFO"
+    log_format: str = "json"          # json | text
+    sentry_dsn: str = ""              # empty = no error reporting
+    health_token: str = ""            # shows the parts of /health/ready to its holder
+    render_git_commit: str = ""       # set by Render
+
     @property
     def origins_list(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
@@ -90,6 +111,15 @@ class Settings(BaseSettings):
     @property
     def use_grok(self) -> bool:
         return bool(self.grok_api_key) and not self.force_local_llm
+
+
+def async_database_url(url: str) -> str:
+    """The same database for asyncpg. Accepts the address as Neon and others give it:
+    postgresql://...?sslmode=require&channel_binding=require"""
+    parts = urlsplit(url)
+    query = [("ssl" if key == "sslmode" else key, value)
+             for key, value in parse_qsl(parts.query) if key != "channel_binding"]
+    return urlunsplit(parts._replace(scheme="postgresql+asyncpg", query=urlencode(query)))
 
 
 _PLACEHOLDERS = ("change", "your_", "your-", "dev-secret", "replace", "example")

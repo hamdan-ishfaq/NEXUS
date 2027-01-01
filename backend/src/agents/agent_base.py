@@ -8,6 +8,8 @@ import json
 import logging
 import os
 
+from src.config import get_settings
+
 logger = logging.getLogger(__name__)
 
 _groq_client = None
@@ -25,7 +27,7 @@ def get_groq_llm(tools: list = None):
         raise RuntimeError("GROQ_API_KEY not set")
 
     llm = ChatGroq(
-        model="llama-3.3-70b-versatile",
+        model=get_settings().groq_model,
         api_key=api_key,
         temperature=0.1,
         max_tokens=2048,
@@ -84,7 +86,7 @@ def run_agent_loop(
             tool_args = tool_call["args"]
             tool_id   = tool_call["id"]
 
-            logger.info(f"[{agent_name}] Calling tool: {tool_name}({tool_args})")
+            logger.info(f"[{agent_name}] Calling tool: {tool_name}")
 
             if tool_name not in tool_map:
                 result = f"Tool '{tool_name}' not available."
@@ -141,5 +143,5 @@ def parse_json_response(text: str, agent_name: str = "agent") -> dict:
     try:
         return json.loads(clean)
     except json.JSONDecodeError as e:
-        logger.error(f"[{agent_name}] JSON parse failed: {e} | raw: {text[:200]}")
+        logger.error(f"[{agent_name}] JSON parse failed: {e}")
         raise

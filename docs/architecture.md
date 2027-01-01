@@ -72,3 +72,40 @@ retried. Anyone who can write to the database can change checkpoints, so protect
 The checkpointer needs `interrupt()`, which the former `langgraph` 0.2.28 does not have.
 `langgraph` 0.6 was chosen over 1.x because 1.x needs the LangChain 1.x family. It required
 newer 0.3 releases of `langchain`, `langchain-core` and the related packages.
+
+## Deployment choices and their limits
+
+Steps and prices are in [deployment.md](deployment.md).
+
+**One image, CPU only.** API, worker, scheduler and migration use the same non-root image.
+torch is only in the optional `ml` build for the local fallback model.
+
+**Embeddings run on ONNX Runtime.** Same `all-MiniLM-L6-v2` weights as before. On 305 test
+texts the largest difference from the sentence-transformers vectors was 2.3e-7, and an
+index built with the old code returned the same top 5 for 100 of 100 queries, so existing
+indexes are not rebuilt. A test compares against stored reference vectors, also inside the
+image in CI (`scripts/check_embedding_parity.py` repeats the full comparison).
+
+**512 MB.** Measured outside a container on Linux x86_64, Python 3.11, with a stand-in for
+the language model: one-process demo mode uses 170 MB idle and 360 MB at its peak. Two
+processes with the model loaded in each used about 690 MB, so a free host needs the
+one-process mode. Separate services used about 350 MB (API), 330 MB (worker) and 130 MB
+(scheduler). CI runs the demo mode with a 512 MB limit.
+
+**One-process demo mode** (`RUN_JOBS_IN_API=true`) runs one job at a time in threads of the
+API, without the Redis queue. Saved items survive a restart; a job that was waiting in
+memory is picked up by the sweep after `REQUEUE_AFTER_SECONDS` (5 minutes) or later. Run one
+instance only.
+
+**Knowledge base.** `kb_docs.content` holds each document. A machine whose files differ
+(wiped disk, second service) rebuilds its index on the next search. This adds one query per
+search and reads all of that business's documents, which suits small knowledge bases.
+Documents saved before this change are copied on the first search, if their files still
+exist. Answers added by `AUTO_LEARN_ENABLED` are on disk only and do not survive a wipe.
+
+**Migrations run before the new version takes traffic**, while the old one still serves, so
+each migration must work with both.
+
+**Behind a proxy** every visitor appears with the proxy's address, so the per-address login
+limit is shared by all of them. Forwarded headers are not trusted, because they can be
+forged.

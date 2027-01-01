@@ -1,0 +1,8 @@
+# CI only: one-process demo mode with a stand-in for the language model.
+services:
+  backend:
+    command: uvicorn stub_api:app --host 0.0.0.0 --port 8000
+    environment:
+      PYTHONPATH: /app:/app/tests
+    volumes:
+      - ./backend/tests:/app/tests:ro

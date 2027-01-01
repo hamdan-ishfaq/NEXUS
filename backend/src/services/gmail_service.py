@@ -249,7 +249,7 @@ def send_email(to_email: str, subject: str, body: str,
             raise SendError("unclear", "The connection was lost while sending")
         raise SendError("temporary", "Could not reach the mail server")
 
-    logger.info(f"[GMAIL] Reply sent to {to_email} subject='{subject[:50]}'")
+    logger.info("[GMAIL] Reply sent")
 
 
 # ---------------------------------------------------------------------------
@@ -308,11 +308,11 @@ def poll_and_process(business_id: str, auto_reply: bool = True):
         sender_lower = em["from"].lower()
         if any(s in sender_lower for s in SKIP_SENDERS):
             mark_as_processed(em["imap_id"])
-            logger.info(f"[GMAIL] Skipping automated email from {em['from']}")
+            logger.info("[GMAIL] Skipping an automated email")
             continue
 
         if not is_allowed(em.get("from_headers") or [em["from"]]):
-            logger.info(f"[GMAIL] Skipping non-whitelisted sender: {em['from']}")
+            logger.info("[GMAIL] Skipping a sender that is not allowed")
             continue
 
         subject = _header(em["subject"])
@@ -328,7 +328,7 @@ def poll_and_process(business_id: str, auto_reply: bool = True):
                 reply_to_message_id=em["message_id"], auto_reply_allowed=auto_reply,
             )
         except Exception as e:
-            logger.error(f"[GMAIL] Could not save email from {em['from']}: {e}")
+            logger.error(f"[GMAIL] Could not save an email: {type(e).__name__}")
             continue
 
         # Saved (now or before): safe to take it out of the unread list

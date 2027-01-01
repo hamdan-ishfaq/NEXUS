@@ -15,6 +15,8 @@ from src.auth import get_current_user
 # Public on purpose. Webhooks must also appear in SIGNED with their check.
 PUBLIC = {
     ("GET", "/health"),
+    ("GET", "/health/live"),
+    ("GET", "/health/ready"),   # only "ready" or "not ready" without HEALTH_TOKEN
     ("POST", "/auth/register"),
     ("POST", "/auth/login"),
     ("GET", "/api/share/view/{token}"),

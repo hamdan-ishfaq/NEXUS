@@ -1,0 +1,88 @@
+# Deploys the commit that just passed CI on main: migrations first, then the new
+# version, then a health check. Setup and rollback: docs/deployment.md.
+# Without the secrets it does nothing and says so.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Migrate, deploy, check
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+      DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+      APP_URL: ${{ secrets.PRODUCTION_URL }}
+      HEALTH_TOKEN: ${{ secrets.HEALTH_TOKEN }}
+    steps:
+      - name: Is deployment set up?
+        id: setup
+        run: |
+          missing=""
+          [ -n "$DATABASE_URL" ] || missing="$missing PRODUCTION_DATABASE_URL"
+          [ -n "$DEPLOY_HOOK" ] || missing="$missing RENDER_DEPLOY_HOOK_URL"
+          [ -n "$APP_URL" ] || missing="$missing PRODUCTION_URL"
+          [ -n "$HEALTH_TOKEN" ] || missing="$missing HEALTH_TOKEN"
+          if [ -n "$missing" ]; then
+            echo "::notice title=Deployment skipped::Not configured yet. Missing secrets:$missing. See docs/deployment.md."
+            echo "Deployment skipped, missing secrets:$missing" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.setup.outputs.ready
+        with:
+          ref: ${{ env.SHA }}
+
+      - uses: actions/setup-python@v5
+        if: steps.setup.outputs.ready
+        with:
+          python-version: "3.11"
+
+      # The running version keeps serving during this step, so a migration must
+      # work with the old code too (add first, remove in a later release).
+      - name: Run migrations
+        if: steps.setup.outputs.ready
+        working-directory: backend
+        run: |
+          pip install -q .
+          alembic upgrade head
+
+      - name: Deploy this commit
+        if: steps.setup.outputs.ready
+        run: curl --fail --silent --show-error --retry 3 -X POST "${DEPLOY_HOOK}&ref=${SHA}" > /dev/null
+
+      - name: Wait until this commit is live and ready
+        if: steps.setup.outputs.ready
+        run: |
+          for i in $(seq 1 120); do
+            body=$(curl --silent --max-time 90 -H "X-Health-Token: $HEALTH_TOKEN" "${APP_URL%/}/health/ready" || true)
+            if printf '%s' "$body" | python3 -c '
+          import json, os, sys
+          b = json.load(sys.stdin)
+          sys.exit(0 if b.get("status") == "ready" and b.get("commit") == os.environ["SHA"] else 1)' 2>/dev/null; then
+              echo "Live and ready: $SHA"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::$SHA is not live and ready. Last answer: $body. To roll back see docs/deployment.md."
+          exit 1

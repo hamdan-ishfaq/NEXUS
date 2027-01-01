@@ -18,6 +18,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+from src.config import get_settings  # noqa: E402  (must follow load_dotenv)
+
 logger = logging.getLogger(__name__)
 
 # ── Gemini (primary) ──────────────────────────────────────────────────────────
@@ -33,12 +35,12 @@ def _call_groq(system: str, user: str, *, json_mode: bool = False) -> str:
     if json_mode:
         kwargs["response_format"] = {"type": "json_object"}
     resp = client.chat.completions.create(
-        model="llama-3.1-8b-instant",
+        model=get_settings().groq_fast_model,
         messages=[
             {"role": "system", "content": system},
             {"role": "user",   "content": user},
         ],
-        max_tokens=1024,
+        max_tokens=2048,  # reasoning models spend part of this before answering
         **kwargs,
     )
     return resp.choices[0].message.content.strip()

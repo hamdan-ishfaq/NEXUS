@@ -21,6 +21,7 @@ import psycopg2
 
 from src.agents.errors import raise_if_temporary
 from src.agents.state import AgentState
+from src.services.kb_service import sync_from_database
 
 def sender_address(value: str) -> str:
     """The bare, lower-case address from a From header, or "" if there is none."""
@@ -77,6 +78,7 @@ def _hybrid_search(query: str, business_id: str, k: int = 5) -> list[dict]:
     Hybrid BM25 + FAISS with Reciprocal Rank Fusion and optional Cohere reranking.
     Returns list of {text, score, source, page} dicts.
     """
+    sync_from_database(business_id)
     kb_base = os.getenv("KB_BASE_PATH", "/app/data/kb")
     index_path = Path(kb_base) / business_id / "faiss_index"
     bm25_path  = Path(kb_base) / business_id / "bm25_index.pkl"
@@ -87,12 +89,9 @@ def _hybrid_search(query: str, business_id: str, k: int = 5) -> list[dict]:
     # --- FAISS semantic search ---
     try:
         from langchain_community.vectorstores import FAISS
-        from langchain_community.embeddings import HuggingFaceEmbeddings
+        from src.services.embeddings import get_embeddings
 
-        embeddings = HuggingFaceEmbeddings(
-            model_name="all-MiniLM-L6-v2",
-            model_kwargs={"device": "cpu"},
-        )
+        embeddings = get_embeddings()
         vs = FAISS.load_local(
             str(index_path), embeddings, allow_dangerous_deserialization=True
         )
