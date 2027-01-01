@@ -5,6 +5,7 @@ import {
   PieChart, Pie, Cell, LineChart, Line, CartesianGrid,
 } from 'recharts'
 
+import { apiFetch } from '../lib/api'
 const API = ''
 
 const CAT_COLORS = {
@@ -35,8 +36,8 @@ export default function AnalyticsTab({ businessId }) {
   const [error, setError]   = useState(null)
 
   useEffect(() => {
-    fetch(`${API}/api/analytics/${businessId}`)
-      .then(r => r.json())
+    apiFetch(`${API}/api/analytics/${businessId}`)
+      .then(r => { if (!r.ok) throw new Error(`${r.status}`); return r.json() })
       .then(d => { setData(d); setLoading(false) })
       .catch(e => { setError(e.message); setLoading(false) })
   }, [businessId])

@@ -20,6 +20,7 @@ from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
+from src.agents.context import sender_address
 from src.agents.routing import auto_send_enabled
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,8 @@ SMTP_HOST      = "smtp.gmail.com"
 SMTP_PORT      = 587
 GMAIL_AUTO_REPLY_MIN_SCORE = 0.85   # stricter than the router's 0.75
 POLL_LABEL     = "NEXUS_PROCESSED"
+# WHITELIST — dev phase only, remove before production
+ALLOWED_SENDERS = ['mhamdanishfaq@gmail.com']
 
 
 # ---------------------------------------------------------------------------
@@ -247,8 +250,6 @@ def poll_and_process(business_id: str, auto_reply: bool = True):
             logger.info(f"[GMAIL] Skipping automated email from {em['from']}")
             continue
 
-        # WHITELIST — dev phase only, remove before production
-        ALLOWED_SENDERS = ['mhamdanishfaq@gmail.com']
         if not any(a in sender_lower for a in ALLOWED_SENDERS):
             logger.info(f"[GMAIL] Skipping non-whitelisted sender: {em['from']}")
             continue
@@ -303,7 +304,7 @@ def poll_and_process(business_id: str, auto_reply: bool = True):
                 if _cat not in _valid:
                     _cat = "UNKNOWN"
                 _status = "AUTO_HANDLED" if route == "auto" else "PENDING_HUMAN"
-                _sender_addr = em["from"]
+                _sender_addr = sender_address(em["from"]) or None
                 _cur.execute("""
                     INSERT INTO items (id, business_id, item_type, status, original_text,
                         category, urgency, draft_response, quality_score, research_summary,

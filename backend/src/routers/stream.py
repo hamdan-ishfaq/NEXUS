@@ -1,23 +1,25 @@
 """
 Router: /api/stream
-GET /api/stream/process  — submit item, stream pipeline events via SSE
-GET /api/stream/{item_id} — stream status updates for an existing item
+POST /api/stream/process — submit item, stream pipeline events via SSE
 """
 
 import asyncio
 import json
+import logging
 import uuid
 from typing import AsyncGenerator
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agents.graph import stream_pipeline
 from src.agents.routing import flagged_would_auto
-from src.db import AsyncSessionLocal, Item
-import uuid as _uuid
+from src.auth import get_current_user, require_member
+from src.db import AsyncSessionLocal, Item, User, get_db
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/stream", tags=["stream"])
 
 
@@ -25,14 +27,6 @@ class StreamRequest(BaseModel):
     business_id: str
     original_text: str
     item_type: str = "email"
-
-
-def _is_uuid(s: str) -> bool:
-    try:
-        _uuid.UUID(s)
-        return True
-    except ValueError:
-        return False
 
 
 def _sse(event: str, data: dict) -> str:
@@ -69,8 +63,9 @@ async def _run_and_stream(
 
     try:
         events = await loop.run_in_executor(None, collect_events)
-    except Exception as e:
-        yield _sse("error", {"item_id": item_id, "error": str(e)})
+    except Exception:
+        logger.exception("[STREAM] Pipeline failed for item %s", item_id)
+        yield _sse("error", {"item_id": item_id, "error": "Processing failed"})
         return
 
     # Stream events one by one with a small delay for visual effect
@@ -99,13 +94,9 @@ async def _run_and_stream(
 
     try:
         async with AsyncSessionLocal() as session:
-            biz_id = (
-                _uuid.UUID(business_id) if _is_uuid(business_id)
-                else _uuid.uuid5(_uuid.NAMESPACE_DNS, business_id)
-            )
             item = Item(
-                id=_uuid.UUID(item_id),
-                business_id=biz_id,
+                id=uuid.UUID(item_id),
+                business_id=uuid.UUID(business_id),
                 item_type=item_type,
                 original_text=original_text,
                 status=status,
@@ -117,8 +108,9 @@ async def _run_and_stream(
             )
             session.add(item)
             await session.commit()
-    except Exception as e:
-        yield _sse("error", {"item_id": item_id, "error": f"DB save failed: {e}"})
+    except Exception:
+        logger.exception("[STREAM] Save failed for item %s", item_id)
+        yield _sse("error", {"item_id": item_id, "error": "Could not save the result"})
         return
 
     # Final complete event
@@ -135,30 +127,29 @@ async def _run_and_stream(
     })
 
 
-@router.get("/process")
+@router.post("/process")
 async def stream_process(
-    business_id: str,
-    original_text: str,
-    item_type: str = "email",
+    body: StreamRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Stream pipeline execution as Server-Sent Events.
-    
-    Usage:
-      const es = new EventSource('/api/stream/process?business_id=...&original_text=...')
-      es.addEventListener('agent_complete', e => console.log(JSON.parse(e.data)))
-      es.addEventListener('complete', e => { const result = JSON.parse(e.data); es.close() })
-    
+
+    POST with a JSON body and an Authorization header; read the response as a
+    stream (EventSource cannot send headers).
+
     Events emitted:
       start          — pipeline started
       agent_complete — one agent finished (triage/context/research/draft/quality/router)
       complete       — full pipeline done, item saved to DB
       error          — something failed
     """
+    business = await require_member(db, user, body.business_id)
     item_id = str(uuid.uuid4())
 
     return StreamingResponse(
-        _run_and_stream(item_id, business_id, original_text, item_type),
+        _run_and_stream(item_id, str(business.id), body.original_text, body.item_type),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

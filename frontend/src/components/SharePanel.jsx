@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { apiFetch } from '../lib/api'
 const API = ''
 
 export default function SharePanel({ businessId }) {
@@ -9,11 +10,9 @@ export default function SharePanel({ businessId }) {
   const [label, setLabel]     = useState('Client Demo Link')
   const [copied, setCopied]   = useState(null)
 
-  const token = localStorage.getItem('nexus_token')
-
   const loadTokens = async () => {
     try {
-      const r = await fetch(`${API}/api/share/${businessId}/list`)
+      const r = await apiFetch(`${API}/api/share/${businessId}/list`)
       if (r.ok) setTokens(await r.json())
     } catch {}
   }
@@ -23,7 +22,7 @@ export default function SharePanel({ businessId }) {
   const createToken = async () => {
     setCreating(true)
     try {
-      const r = await fetch(`${API}/api/share/${businessId}`, {
+      const r = await apiFetch(`${API}/api/share/${businessId}`, {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ label, expires_in_days: 30 }),
@@ -37,7 +36,7 @@ export default function SharePanel({ businessId }) {
   }
 
   const revokeToken = async (t) => {
-    await fetch(`${API}/api/share/revoke/${t}`, { method: 'DELETE' })
+    await apiFetch(`${API}/api/share/revoke/${t}`, { method: 'DELETE' })
     await loadTokens()
   }
 

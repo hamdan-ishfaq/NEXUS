@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useEffect } from 'react'
+import { LOGOUT_EVENT, clearSession } from './api'
 
 const AuthContext = createContext(null)
 
@@ -18,6 +19,13 @@ export function AuthProvider({ children }) {
       } catch {}
     }
     setLoading(false)
+  }, [])
+
+  // apiFetch sends this when the server rejects the token (401)
+  useEffect(() => {
+    const signOut = () => setUser(null)
+    window.addEventListener(LOGOUT_EVENT, signOut)
+    return () => window.removeEventListener(LOGOUT_EVENT, signOut)
   }, [])
 
   const login = async (email, password) => {
@@ -60,8 +68,7 @@ export function AuthProvider({ children }) {
   }
 
   const logout = () => {
-    localStorage.removeItem('nexus_token')
-    localStorage.removeItem('nexus_user')
+    clearSession()
     setUser(null)
   }
 

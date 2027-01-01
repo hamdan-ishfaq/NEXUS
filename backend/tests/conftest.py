@@ -1,0 +1,74 @@
+"""
+API tests run against a real PostgreSQL and Redis (DATABASE_URL, REDIS_URL).
+They only add rows with random names; they never drop or truncate anything.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+os.environ.setdefault(
+    "DATABASE_URL", "postgresql+asyncpg://nexus:nexus_password@localhost:5433/nexus_db"
+)
+os.environ.setdefault("REDIS_URL", "redis://localhost:6380/0")
+os.environ["ENVIRONMENT"] = "test"
+os.environ["SECRET_KEY"] = "test-only-secret-key-0123456789abcdef"
+os.environ["WEBHOOK_SECRET"] = "test-only-webhook-secret-0123456789abcdef"
+os.environ["ALLOWED_ORIGINS"] = "http://localhost:5173"
+os.environ["GMAIL_USER"] = ""
+os.environ["GMAIL_APP_PASSWORD"] = ""
+os.environ["SLACK_WEBHOOK_URL"] = ""
+os.environ["KB_BASE_PATH"] = tempfile.mkdtemp(prefix="nexus-kb-")
+
+import pytest  # noqa: E402
+import redis  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+BACKEND = Path(__file__).resolve().parents[1]
+
+
+# Module scope: test_item_review.py rebuilds the schema and re-initialises the engine.
+@pytest.fixture(scope="module")
+def client():
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"], cwd=BACKEND, check=True
+    )
+    from src.main import app
+
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+@pytest.fixture(autouse=True)
+def _clear_rate_limits():
+    connection = redis.Redis.from_url(os.environ["REDIS_URL"])
+    try:
+        for key in connection.scan_iter("nexus:rl:*"):
+            connection.delete(key)
+    except redis.ConnectionError:
+        pass  # pure unit tests run without Redis
+    finally:
+        connection.close()
+
+
+class Tenant:
+    def __init__(self, client):
+        unique = uuid.uuid4().hex[:12]
+        self.email = f"owner-{unique}@example.test"
+        self.password = "a-long-test-password"
+        response = client.post("/auth/register", json={
+            "email": self.email,
+            "password": self.password,
+            "business_name": f"Business {unique}",
+            "business_slug": f"biz-{unique}",
+        })
+        assert response.status_code == 201, response.text
+        self.business_id = response.json()["business_id"]
+        self.headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+@pytest.fixture
+def tenants(client):
+    return Tenant(client), Tenant(client)

@@ -11,12 +11,12 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.db import get_db, AsyncSessionLocal
-from src.auth import get_current_user
+from src.db import get_db, AsyncSessionLocal, Business
+from src.auth import get_business_access, get_current_user
 
 router = APIRouter(prefix="/api/share", tags=["share"])
 
@@ -27,7 +27,7 @@ router = APIRouter(prefix="/api/share", tags=["share"])
 
 class CreateShareTokenRequest(BaseModel):
     label:      str = "Client Demo Link"
-    expires_in_days: int = 30   # 0 = never expires
+    expires_in_days: int = Field(default=30, ge=1, le=90)
 
 
 class ShareTokenResponse(BaseModel):
@@ -52,27 +52,25 @@ class ShareDataResponse(BaseModel):
 
 @router.post("/{business_id}", response_model=ShareTokenResponse, status_code=201)
 async def create_share_token(
-    business_id: str,
     body:        CreateShareTokenRequest,
+    business:    Business = Depends(get_business_access),
 ):
+    from datetime import timedelta
+
     token = secrets.token_urlsafe(32)
-    expires_at = None
-    if body.expires_in_days > 0:
-        from datetime import timedelta
-        expires_at = datetime.now(timezone.utc) + timedelta(days=body.expires_in_days)
+    expires_at = datetime.now(timezone.utc) + timedelta(days=body.expires_in_days)
     async with AsyncSessionLocal() as db:
-# Generate token
         await db.execute(text("""
-        INSERT INTO share_tokens (id, business_id, token, label, expires_at)
-        VALUES (:id, :bid, :token, :label, :expires_at)
-    """), {
-        "id":         str(uuid.uuid4()),
-        "bid":        business_id,
-        "token":      token,
-        "label":      body.label,
-        "expires_at": expires_at,
-    })
-    await db.commit()
+            INSERT INTO share_tokens (id, business_id, token, label, expires_at)
+            VALUES (:id, :bid, :token, :label, :expires_at)
+        """), {
+            "id":         str(uuid.uuid4()),
+            "bid":        str(business.id),
+            "token":      token,
+            "label":      body.label,
+            "expires_at": expires_at,
+        })
+        await db.commit()
 
     return ShareTokenResponse(
         token      = token,
@@ -107,7 +105,7 @@ async def get_share_data(token: str):
         if not row.is_active:
             raise HTTPException(status_code=410, detail="Share link has been revoked")
 
-        if row.expires_at and row.expires_at < datetime.now(timezone.utc):
+        if not row.expires_at or row.expires_at < datetime.now(timezone.utc):
             raise HTTPException(status_code=410, detail="Share link has expired")
 
         business_id = str(row.business_id)
@@ -174,7 +172,7 @@ async def get_share_data(token: str):
 
 @router.get("/{business_id}/list")
 async def list_share_tokens(
-    business_id: str,
+    business: Business = Depends(get_business_access),
 ):
     async with AsyncSessionLocal() as db:
      result = await db.execute(text("""
@@ -182,7 +180,7 @@ async def list_share_tokens(
         FROM share_tokens
         WHERE business_id = :bid
         ORDER BY created_at DESC
-    """), {"bid": business_id})
+    """), {"bid": str(business.id)})
 
     return [
         {
@@ -207,11 +205,14 @@ async def revoke_share_token(
     current_user = Depends(get_current_user),
     db:          AsyncSession = Depends(get_db),
 ):
-    await db.execute(text("""
+    result = await db.execute(text("""
         UPDATE share_tokens SET is_active = FALSE
         WHERE token = :token
           AND business_id IN (
               SELECT business_id FROM business_users WHERE user_id = :uid
           )
+        RETURNING id
     """), {"token": token, "uid": str(current_user.id)})
+    if result.first() is None:
+        raise HTTPException(status_code=404, detail="Share link not found")
     await db.commit()

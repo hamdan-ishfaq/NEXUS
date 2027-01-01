@@ -13,8 +13,10 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.auth import get_current_user
+from src.auth import get_current_user, require_member
+from src.db import User, get_db
 import json
 import redis as _redis
 
@@ -50,12 +52,26 @@ _gmail_state = _load_gmail_state() or {
 }
 
 
+async def require_gmail_member(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> str:
+    """
+    There is one mailbox per deployment and it belongs to one business
+    (WEBHOOK_DEFAULT_BUSINESS_ID). Only its members may see or use it.
+    """
+    business_id = os.getenv("WEBHOOK_DEFAULT_BUSINESS_ID", "")
+    if not business_id:
+        raise HTTPException(status_code=404, detail="Gmail is not linked to a business")
+    return str((await require_member(db, current_user, business_id)).id)
+
+
 # ---------------------------------------------------------------------------
 # Status
 # ---------------------------------------------------------------------------
 
 @router.get("/status")
-async def gmail_status(current_user=Depends(get_current_user)):
+async def gmail_status(business_id: str = Depends(require_gmail_member)):
     gmail_user = os.getenv("GMAIL_USER", "")
     gmail_pass = os.getenv("GMAIL_APP_PASSWORD", "")
 
@@ -76,7 +92,7 @@ async def gmail_status(current_user=Depends(get_current_user)):
 # ---------------------------------------------------------------------------
 
 @router.post("/connect")
-async def test_connection(current_user=Depends(get_current_user)):
+async def test_connection(gmail_business: str = Depends(require_gmail_member)):
     """Test IMAP connection with current credentials."""
     from src.services.gmail_service import _connect_imap
 
@@ -93,9 +109,10 @@ async def test_connection(current_user=Depends(get_current_user)):
         return {"status": "connected", "gmail_user": gmail_user}
     except Exception as e:
         _gmail_state["connected"] = False
-        _gmail_state["error"]     = str(e)
+        logger.error(f"[GMAIL] Connection failed: {e}")
+        _gmail_state["error"]     = "Connection failed"
         _save_gmail_state(_gmail_state)
-        raise HTTPException(status_code=400, detail=f"Connection failed: {e}")
+        raise HTTPException(status_code=400, detail="Connection failed")
 
 
 # ---------------------------------------------------------------------------
@@ -111,8 +128,10 @@ class PollRequest(BaseModel):
 async def manual_poll(
     body:             PollRequest,
     background_tasks: BackgroundTasks,
-    current_user      = Depends(get_current_user),
+    gmail_business: str = Depends(require_gmail_member),
 ):
+    if body.business_id != gmail_business:
+        raise HTTPException(status_code=404, detail="Business not found")
     if _gmail_state["poll_running"]:
         return {"status": "already_running", "message": "Poll already in progress"}
 
@@ -126,7 +145,7 @@ async def manual_poll(
             _gmail_state["connected"]   = True
             _gmail_state["error"]       = None
         except Exception as e:
-            _gmail_state["error"] = str(e)
+            _gmail_state["error"] = "Poll failed"
             logger.error(f"[GMAIL] Poll error: {e}")
         finally:
             _gmail_state["poll_running"] = False
@@ -147,7 +166,7 @@ class SettingsRequest(BaseModel):
 @router.put("/settings")
 async def update_settings(
     body:         SettingsRequest,
-    current_user  = Depends(get_current_user),
+    gmail_business: str = Depends(require_gmail_member),
 ):
     _gmail_state["auto_reply"] = body.auto_reply
     _save_gmail_state(_gmail_state)
@@ -167,7 +186,7 @@ class TestSendRequest(BaseModel):
 @router.post("/test-send")
 async def test_send(
     body:        TestSendRequest,
-    current_user = Depends(get_current_user),
+    gmail_business: str = Depends(require_gmail_member),
 ):
     from src.services.gmail_service import send_reply
 
