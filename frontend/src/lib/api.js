@@ -35,7 +35,8 @@ export async function readEvents(res, onEvent) {
     for (const block of blocks) {
       const event = block.match(/^event: (.*)$/m)?.[1]
       const data = block.match(/^data: (.*)$/m)?.[1]
-      if (event && data) onEvent(event, JSON.parse(data))
+      const id = Number(block.match(/^id: (.*)$/m)?.[1]) || null
+      if (event && data) onEvent(event, JSON.parse(data), id)
     }
   }
 }

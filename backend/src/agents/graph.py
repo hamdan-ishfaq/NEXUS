@@ -3,12 +3,15 @@ NEXUS LangGraph Pipeline
 Wires all agents into a state machine with conditional routing.
 
 Flow:
-  triage → context → research → draft → quality → [retry loop] → router → END
+  triage → context → research → draft → quality → [retry loop] → router
+    → send_gate → END                      (may be sent without a person)
+    → send_gate → review → END             (pauses until a person decides)
 """
 from __future__ import annotations
 import logging
 
 from langgraph.graph import StateGraph, END
+from langgraph.types import interrupt
 
 from src.agents.state   import AgentState
 from src.agents.triage  import triage_agent
@@ -16,7 +19,10 @@ from src.agents.context import context_agent
 from src.agents.research import research_agent
 from src.agents.draft   import draft_agent
 from src.agents.quality import quality_agent, should_retry
-from src.agents.routing import AUTO, HUMAN, WOULD_AUTO_PREFIX, auto_send_enabled, decide_route
+from src.agents.routing import (
+    AUTO, HUMAN, WOULD_AUTO_PREFIX, auto_send_enabled, decide_route,
+)
+from src.config import get_settings
 from src.services.slack_service import notify_human_review
 
 logger = logging.getLogger(__name__)
@@ -40,30 +46,103 @@ def router_node(state: AgentState) -> AgentState:
     state["route_reason"] = reason
 
     if route == HUMAN:
-        try:
-            notify_human_review(
-                item_id=state.get("item_id", "unknown"),
-                category=state.get("category") or "unknown",
-                quality_score=state.get("quality_score") or 0,
-                original_text=state.get("original_text", ""),
-                route_reason=reason,
-            )
-        except Exception:
-            logger.exception("[ROUTER] Slack notification failed for item_id=%s", state.get("item_id"))
+        _notify(state, reason)
 
     return state
 
 
-def build_graph() -> StateGraph:
+def _notify(state: AgentState, reason: str) -> None:
+    try:
+        notify_human_review(
+            item_id=state.get("item_id", "unknown"),
+            category=state.get("category") or "unknown",
+            quality_score=state.get("quality_score") or 0,
+            original_text=state.get("original_text", ""),
+            route_reason=reason,
+        )
+    except Exception:
+        logger.exception("[ROUTER] Slack notification failed for item_id=%s", state.get("item_id"))
+
+
+def send_blocker(state: AgentState) -> str | None:
+    """Why an automatic reply may not be sent for this item, or None."""
+    from src.services.gmail_service import gmail_send_blocker
+
+    if not get_settings().outbound_sending_enabled:
+        return "Sending is switched off"
+    if not state.get("sender_email"):
+        return "No reply address"
+    if not state.get("draft_response"):
+        return "No draft to send"
+    if state.get("source") == "gmail":
+        return gmail_send_blocker(
+            state.get("route"), state.get("quality_score") or 0,
+            state.get("draft_response"), state.get("auto_reply_allowed", True),
+        )
+    return None
+
+
+def send_gate_node(state: AgentState) -> AgentState:
+    """An item counts as automatic only when its reply can really be queued."""
+    if state.get("route") == AUTO:
+        blocker = send_blocker(state)
+        if blocker:
+            state["route"] = HUMAN
+            state["route_reason"] = (
+                f"{WOULD_AUTO_PREFIX}: sending is switched off"
+                if not get_settings().outbound_sending_enabled
+                else f"{blocker} — queued for human review"
+            )
+            _notify(state, state["route_reason"])
+    return state
+
+
+def review_node(state: AgentState) -> dict:
+    """
+    Pause until a person decides. The decision itself is taken and stored by
+    PATCH /api/items/{id}; the worker resumes this thread with it.
+    Nothing here has side effects, because a resumed node runs from its start.
+    """
+    decision = interrupt({"item_id": state["item_id"], "draft": state.get("draft_response")})
+    result = {"review": decision}
+    if decision.get("action") == "edit":
+        result["draft_response"] = decision.get("text")
+    return result
+
+
+NODES = {
+    "triage":   triage_agent,
+    "context":  context_agent,
+    "research": research_agent,
+    "draft":    draft_agent,
+    "quality":  quality_agent,
+    "router":   router_node,
+}
+
+
+
+
+def build_graph(checkpointer=None, on_step=None):
+    """
+    on_step(name, state_or_None) is called when a step starts (None) and when it
+    ends (its result). It drives the live progress and the lease check.
+    """
     graph = StateGraph(AgentState)
 
-    # Register nodes
-    graph.add_node("triage",   triage_agent)
-    graph.add_node("context",  context_agent)
-    graph.add_node("research", research_agent)
-    graph.add_node("draft",    draft_agent)
-    graph.add_node("quality",  quality_agent)
-    graph.add_node("router",   router_node)
+    def observed(name, node):
+        def run(state: AgentState):
+            if on_step:
+                on_step(name, None)
+            result = node(state)
+            if on_step:
+                on_step(name, result)
+            return result
+        return run
+
+    for name, node in NODES.items():
+        graph.add_node(name, observed(name, node))
+    graph.add_node("send_gate", send_gate_node)
+    graph.add_node("decide", review_node)  # "review" is taken by the state key
 
     # Linear edges
     graph.set_entry_point("triage")
@@ -82,114 +161,19 @@ def build_graph() -> StateGraph:
         },
     )
 
-    graph.add_edge("router", END)
-
-    return graph.compile()
-
-
-# Module-level compiled graph — built once, reused
-_graph = None
-
-
-def get_graph():
-    global _graph
-    if _graph is None:
-        logger.info("[GRAPH] Compiling LangGraph pipeline...")
-        _graph = build_graph()
-        logger.info("[GRAPH] Pipeline ready")
-    return _graph
-
-
-def run_pipeline(
-    item_id:       str,
-    business_id:   str,
-    original_text: str,
-    item_type:     str = "email",
-) -> AgentState:
-    """
-    Run the full pipeline for one inbound item.
-    Returns the final AgentState with all agent outputs.
-    """
-    initial_state: AgentState = {
-        "item_id":         item_id,
-        "business_id":     business_id,
-        "original_text":   original_text,
-        "sender_email":    "",
-        "sender_history":  "",
-        "item_type":       item_type,
-        "category":        None,
-        "urgency":         None,
-        "triage_confidence": None,
-        "triage_reasoning": None,
-        "kb_passages":     None,
-        "historical_items": None,
-        "research_summary": None,
-        "extracted_fields": None,
-        "research_mode":   None,
-        "draft_response":  None,
-        "draft_sources":   None,
-        "draft_confidence": None,
-        "quality_score":   None,
-        "quality_critique": None,
-        "retry_count":     0,
-        "route":           None,
-        "route_reason":    None,
-        "error":           None,
-        "current_agent":   None,
-    }
-
-    graph = get_graph()
-    final_state = graph.invoke(initial_state)
-
-    logger.info(
-        f"[PIPELINE] item_id={item_id} "
-        f"route={final_state.get('route')} "
-        f"quality={final_state.get('quality_score', 0):.2f}"
+    graph.add_edge("router", "send_gate")
+    graph.add_conditional_edges(
+        "send_gate",
+        lambda state: "auto" if state.get("route") == AUTO else "human",
+        {"auto": END, "human": "decide"},
     )
+    graph.add_edge("decide", END)
 
-    return final_state
-def stream_pipeline(
-    item_id:       str,
-    business_id:   str,
-    original_text: str,
-    item_type:     str = "email",
-):
-    """
-    Stream the pipeline node-by-node.
-    Yields (agent_name, partial_state) after each node completes.
-    Use this for SSE endpoints.
-    """
-    initial_state: AgentState = {
-        "item_id":          item_id,
-        "business_id":      business_id,
-        "original_text":    original_text,
-        "sender_email":     "",
-        "sender_history":   "",
-        "item_type":        item_type,
-        "category":         None,
-        "urgency":          None,
-        "triage_confidence": None,
-        "triage_reasoning": None,
-        "kb_passages":      None,
-        "historical_items": None,
-        "research_summary": None,
-        "extracted_fields": None,
-        "research_mode":    None,
-        "draft_response":   None,
-        "draft_sources":    None,
-        "draft_confidence": None,
-        "quality_score":    None,
-        "quality_critique": None,
-        "retry_count":      0,
-        "route":            None,
-        "route_reason":     None,
-        "error":            None,
-        "current_agent":    None,
-    }
+    return graph.compile(checkpointer=checkpointer)
 
-    graph = get_graph()
 
-    # graph.stream() yields {node_name: state_after_node} for each step
-    for chunk in graph.stream(initial_state):
-        for node_name, state in chunk.items():
-            yield node_name, state
+def initial_state(**values) -> AgentState:
+    state: AgentState = {key: None for key in AgentState.__annotations__}
+    state.update(sender_email="", sender_history="", retry_count=0, auto_reply_allowed=True)
+    state.update(values)
+    return state

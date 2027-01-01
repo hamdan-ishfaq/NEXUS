@@ -6,7 +6,7 @@ import DocumentIntelligence from '../components/DocumentIntelligence'
 import SharePanel from '../components/SharePanel'
 import GmailPanel from '../components/GmailPanel'
 import Analytics from '../components/Analytics'
-import { useStream } from '../lib/useStream'
+import { useStream, PROCESSING } from '../lib/useStream'
 import { useAuth } from '../lib/AuthContext'
 
 
@@ -22,7 +22,7 @@ const SAMPLE_INPUTS = [
 export default function Dashboard() {
   const { user } = useAuth()
   const BUSINESS_ID = user?.business_id || 'c73b1e56-f846-4938-b318-62c769a193b5'
-  const { items, submit, approve } = useStream(BUSINESS_ID)
+  const { items, submit, approve, retry, deliver } = useStream(BUSINESS_ID)
   const [text, setText] = useState('')
   const [itemType, setItemType] = useState('email')
   const [submitting, setSubmitting] = useState(false)
@@ -47,13 +47,15 @@ export default function Dashboard() {
     if (filter === 'all') return true
     if (filter === 'review') return item.status === 'pending_human'
     if (filter === 'auto') return item.status === 'auto_handled'
-    if (filter === 'processing') return item.status === 'streaming'
+    if (filter === 'processing') return PROCESSING.includes(item.status)
+    if (filter === 'failed') return item.status === 'failed'
     return true
   })
 
   const counts = {
     all: items.length,
-    processing: items.filter(i => i.status === 'streaming').length,
+    processing: items.filter(i => PROCESSING.includes(i.status)).length,
+    failed: items.filter(i => i.status === 'failed').length,
     auto: items.filter(i => i.status === 'auto_handled').length,
     review: items.filter(i => i.status === 'pending_human').length,
   }
@@ -168,7 +170,7 @@ export default function Dashboard() {
                         </button>
                       </div>
                       <div className="flex gap-1 mb-3">
-                        {['email', 'ticket', 'chat'].map(t => (
+                        {['email', 'ticket'].map(t => (
                           <button
                             key={t}
                             onClick={() => setItemType(t)}
@@ -269,6 +271,7 @@ export default function Dashboard() {
                 { key: 'processing', label: 'PROCESSING'   },
                 { key: 'auto',       label: 'AUTO-HANDLED' },
                 { key: 'review',     label: 'NEEDS REVIEW' },
+                { key: 'failed',     label: 'FAILED'       },
               ].map(t => (
                 <button
                   key={t.key}
@@ -308,6 +311,8 @@ export default function Dashboard() {
                     onApprove={id => approve(id, 'approve')}
                     onReject={id => approve(id, 'reject')}
                     onSaveEdit={(id, text) => approve(id, 'edit', text)}
+                    onRetry={retry}
+                    onDelivery={deliver}
                   />
                 ))}
               </AnimatePresence>

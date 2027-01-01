@@ -13,6 +13,7 @@ import json
 import logging
 import time
 
+from src.agents.errors import raise_if_temporary
 from src.agents.state import AgentState
 from src.agents.agent_base import run_agent_loop, parse_json_response
 from src.agents.tools import extract_entities, lookup_order, web_search
@@ -142,6 +143,7 @@ def research_agent(state: AgentState) -> AgentState:
         )
 
     except Exception as e:
+        raise_if_temporary(e)
         logger.error(f"[RESEARCH] error: {e}")
         state["research_summary"] = "Research unavailable."
         state["error"] = f"research: {e}"

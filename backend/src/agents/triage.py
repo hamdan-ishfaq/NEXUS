@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import time
 
+from src.agents.errors import raise_if_temporary
 from src.agents.state import AgentState
 from src.agents.agent_base import run_agent_loop, parse_json_response
 from src.agents.tools import extract_entities, classify_urgency, analyze_sentiment, make_search_kb
@@ -92,6 +93,7 @@ def triage_agent(state: AgentState) -> AgentState:
         )
 
     except Exception as e:
+        raise_if_temporary(e)
         logger.error(f"[TRIAGE] error: {e}")
         # Graceful fallback — don't kill the pipeline
         state["category"]           = "unknown"

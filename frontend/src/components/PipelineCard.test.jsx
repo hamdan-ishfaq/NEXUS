@@ -131,3 +131,36 @@ describe('PipelineCard edit draft', () => {
     expect(screen.queryByRole('button', { name: 'Edit the draft response before approving' })).toBeNull()
   })
 })
+
+describe('PipelineCard delivery and failure', () => {
+  const approved = (delivery, extra = {}) => renderCard(
+    { status: 'approved', delivery, ...extra },
+    { onDelivery: vi.fn().mockResolvedValue(undefined) },
+  )
+
+  it('says that sending is switched off', () => {
+    approved({ status: 'held' }, { sending_enabled: false })
+    expect(screen.getByText('Approved, sending is switched off')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'SEND NOW' })).toBeNull()
+  })
+
+  it('asks a person about an unclear send', async () => {
+    const props = approved({ status: 'unclear', error: 'The mail server did not confirm.' }, { sending_enabled: true })
+    fireEvent.click(screen.getByRole('button', { name: 'IT ARRIVED' }))
+    expect(props.onDelivery).toHaveBeenCalledWith('item-1', 'mark_sent')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'IT ARRIVED' }).disabled).toBe(false))
+  })
+
+  it('offers a retry for a failed item', async () => {
+    const onRetry = vi.fn().mockResolvedValue(undefined)
+    renderCard({ status: 'failed', processing_error: 'Processing failed after 5 attempts.' }, { onRetry })
+    fireEvent.click(screen.getByRole('button', { name: 'RETRY' }))
+    expect(onRetry).toHaveBeenCalledWith('item-1')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'RETRY' }).disabled).toBe(false))
+  })
+})
+
+it('shows the notice that came back with an approval', () => {
+  renderCard({ status: 'approved', notice: 'Approved, but the answer could not be added to the knowledge base.' })
+  expect(screen.getByRole('alert').textContent).toContain('could not be added')
+})

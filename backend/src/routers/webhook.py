@@ -5,24 +5,27 @@ Accepts inbound email from:
   - Mailgun Inbound         (multipart/form-data)
   - Generic JSON webhook    (application/json)
 
-All routes feed into the same pipeline as manual submissions.
+All routes save the message first, then queue it for a worker, like every intake.
 SendGrid, Mailgun and generic calls must be signed (src/webhook_auth.py).
 The test route needs a logged-in member of the business.
 """
 from __future__ import annotations
+import asyncio
 import logging
 import os
 import uuid
-from datetime import datetime
+from email.parser import HeaderParser
 
-from fastapi import APIRouter, Depends, Request, BackgroundTasks
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from src.agents.context import sender_address
 from src.auth import get_business_access
-from src.db import AsyncSessionLocal, Business, Item, ItemType, ItemStatus
+from src.db import Business, ItemType
+from src.services.intake import external_key, save_item
 from src.webhook_auth import (
-    require_business, verify_generic, verify_mailgun, verify_sendgrid,
+    mark_received, require_business, verify_generic, verify_mailgun, verify_sendgrid,
 )
 
 logger = logging.getLogger(__name__)
@@ -70,70 +73,25 @@ def _extract_business_id(to_email: str) -> str | None:
     return default or None
 
 
-async def _persist_and_run(
-    business_id: str,
-    original_text: str,
-    item_type: str,
-    source_ref: str,
-    subject: str = "",
-):
+async def _save(request: Request | None, business_id: str, original_text: str, source: str,
+                message_id: str = "", sender: str = "", subject: str = "",
+                item_type: str = "email") -> dict:
     """
-    Background task: save item to DB, run pipeline, update item.
-    Mirrors what items.py does synchronously but runs async in background.
+    Store the message, queue it, then remember the webhook. Nothing slow runs
+    here. A failed save raises, so the provider retries and gets through.
     """
-    from src.agents.graph import run_pipeline
-
-    item_id = str(uuid.uuid4())
-
-    # Save initial record
-    async with AsyncSessionLocal() as session:
-        item = Item(
-            id            = uuid.UUID(item_id),
-            business_id   = uuid.UUID(business_id),
-            item_type     = ItemType(item_type),
-            status        = ItemStatus.TRIAGING,
-            original_text = original_text,
-            route_reason  = f"webhook:{source_ref}",
-        )
-        session.add(item)
-        await session.commit()
-        logger.info(f"[WEBHOOK] Created item {item_id} for business {business_id}")
-
-    # Run pipeline
-    try:
-        result = run_pipeline(
-            item_id       = item_id,
-            business_id   = business_id,
-            original_text = original_text,
-            item_type     = item_type,
-        )
-
-        route  = result.get("route", "human")
-        status = ItemStatus.AUTO_HANDLED if route == "auto" else ItemStatus.PENDING_HUMAN
-
-        async with AsyncSessionLocal() as session:
-            item = await session.get(Item, uuid.UUID(item_id))
-            if item:
-                item.status           = status
-                item.category         = result.get("category")
-                item.urgency          = result.get("urgency")
-                item.draft_response   = result.get("draft_response")
-                item.quality_score    = result.get("quality_score")
-                item.research_summary = result.get("research_summary")
-                item.extracted_fields = result.get("extracted_fields")
-                item.route_reason     = result.get("route_reason", "")
-                item.resolved_at      = datetime.utcnow() if route == "auto" else None
-                await session.commit()
-                logger.info(f"[WEBHOOK] Pipeline done: item={item_id} route={route} quality={result.get('quality_score')}")
-
-    except Exception as e:
-        logger.error(f"[WEBHOOK] Pipeline failed for item {item_id}: {e}")
-        async with AsyncSessionLocal() as session:
-            item = await session.get(Item, uuid.UUID(item_id))
-            if item:
-                item.status = ItemStatus.PENDING_HUMAN
-                item.route_reason = "pipeline_error"
-                await session.commit()
+    token = request.state.replay_key if request else None
+    item, created = await asyncio.to_thread(
+        save_item, business_id=business_id, original_text=original_text, source=source,
+        item_type=item_type,
+        external_id=external_key(source, message_id) or external_key(source, token),
+        sender_email=sender_address(sender), subject=subject,
+        reply_to_message_id=message_id,
+    )
+    if request:
+        await mark_received(request)
+    return {"status": "accepted", "item_id": str(item.id), "duplicate": not created,
+            "business_id": business_id}
 
 
 # ---------------------------------------------------------------------------
@@ -143,7 +101,6 @@ async def _persist_and_run(
 
 @router.post("/sendgrid/{business_id}", dependencies=[Depends(verify_sendgrid)])
 async def sendgrid_webhook(
-    background_tasks: BackgroundTasks,
     request:        Request,
     business_id:    str = Depends(require_business),
 ):
@@ -156,7 +113,8 @@ async def sendgrid_webhook(
     # Read the form here, after the signature was checked on the raw body.
     form = await request.form()
     text, html = str(form.get("text", "")), str(form.get("html", ""))
-    subject, sender = str(form.get("subject", "")), str(form.get("sender", ""))
+    subject = str(form.get("subject", ""))
+    sender = str(form.get("from", "")) or str(form.get("sender", ""))
     original_text = _clean_email_text(text, html)
 
     if not original_text:
@@ -169,17 +127,14 @@ async def sendgrid_webhook(
         f"chars={len(original_text)}"
     )
 
-    background_tasks.add_task(
-        _persist_and_run,
-        business_id   = business_id,
-        original_text = f"Subject: {subject}\nFrom: {sender}\n\n{original_text}",
-        item_type     = "email",
-        source_ref    = f"sendgrid:{sender}",
-        subject       = subject,
-    )
-
+    headers = HeaderParser().parsestr(str(form.get("headers", "")))
     # SendGrid expects a 200 response immediately
-    return JSONResponse({"status": "accepted", "business_id": business_id})
+    return await _save(
+        request, business_id,
+        original_text=f"Subject: {subject}\nFrom: {sender}\n\n{original_text}",
+        source="sendgrid", message_id=str(headers.get("Message-ID", "")),
+        sender=sender, subject=subject,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -189,7 +144,6 @@ async def sendgrid_webhook(
 
 @router.post("/mailgun/{business_id}", dependencies=[Depends(verify_mailgun)])
 async def mailgun_webhook(
-    background_tasks: BackgroundTasks,
     request:        Request,
     business_id:    str = Depends(require_business),
 ):
@@ -208,15 +162,12 @@ async def mailgun_webhook(
 
     logger.info(f"[WEBHOOK:mailgun] from={sender} subject='{subject[:50]}' business={business_id}")
 
-    background_tasks.add_task(
-        _persist_and_run,
-        business_id   = business_id,
-        original_text = f"Subject: {subject}\nFrom: {sender}\n\n{original_text}",
-        item_type     = "email",
-        source_ref    = f"mailgun:{sender}",
+    return await _save(
+        request, business_id,
+        original_text=f"Subject: {subject}\nFrom: {sender}\n\n{original_text}",
+        source="mailgun", message_id=str(form.get("Message-Id", "")),
+        sender=str(form.get("from", "")) or sender, subject=subject,
     )
-
-    return JSONResponse({"status": "accepted"})
 
 
 # ---------------------------------------------------------------------------
@@ -226,15 +177,17 @@ async def mailgun_webhook(
 
 class GenericWebhookPayload(BaseModel):
     text:       str
-    item_type:  str = "email"
-    source_ref: str = "generic"
+    item_type:  ItemType = ItemType.EMAIL
+    source_ref: str = "generic"   # a label for the sending system, used in logs
     subject:    str = ""
+    message_id: str = ""          # the provider's message ID: duplicates make one item
+    sender:     str = ""          # where an approved reply goes
 
 
 @router.post("/generic/{business_id}", dependencies=[Depends(verify_generic)])
 async def generic_webhook(
     body:             GenericWebhookPayload,
-    background_tasks: BackgroundTasks,
+    request:          Request,
     business_id:      str = Depends(require_business),
 ):
     """
@@ -251,7 +204,9 @@ async def generic_webhook(
       "text": "Customer message here",
       "item_type": "email",
       "source_ref": "zapier:gmail",
-      "subject": "Optional subject"
+      "subject": "Optional subject",
+      "message_id": "Optional, e.g. the e-mail Message-ID",
+      "sender": "Optional, e.g. customer@example.com"
     }
     """
     if not body.text.strip():
@@ -266,15 +221,11 @@ async def generic_webhook(
     if body.subject:
         full_text = f"Subject: {body.subject}\n\n{body.text}"
 
-    background_tasks.add_task(
-        _persist_and_run,
-        business_id   = business_id,
-        original_text = full_text,
-        item_type     = body.item_type,
-        source_ref    = body.source_ref,
+    return await _save(
+        request, business_id, original_text=full_text, source="generic",
+        message_id=body.message_id, sender=body.sender, subject=body.subject,
+        item_type=body.item_type,
     )
-
-    return JSONResponse({"status": "accepted", "message": "Pipeline started in background"})
 
 
 # ---------------------------------------------------------------------------
@@ -284,7 +235,6 @@ async def generic_webhook(
 
 @router.post("/test/{business_id}")
 async def test_webhook(
-    background_tasks: BackgroundTasks,
     business:         Business = Depends(get_business_access),
 ):
     """
@@ -301,17 +251,5 @@ async def test_webhook(
     import random
     text = random.choice(test_messages)
 
-    background_tasks.add_task(
-        _persist_and_run,
-        business_id   = business_id,
-        original_text = text,
-        item_type     = "email",
-        source_ref    = "test:webhook",
-    )
-
-    return JSONResponse({
-        "status":      "accepted",
-        "message":     "Test item queued",
-        "preview":     text[:100],
-        "business_id": business_id,
-    })
+    saved = await _save(None, business_id, original_text=text, source="test")
+    return {**saved, "message": "Test item queued", "preview": text[:100]}

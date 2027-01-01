@@ -1,0 +1,74 @@
+# How a message is processed
+
+```mermaid
+flowchart TD
+    IN[API, webhook, Gmail, stream, PDF upload] --> SAVE[(PostgreSQL: item saved)]
+    SAVE --> ID[answer with the item ID]
+    SAVE --> Q[[Redis queue]]
+    Q --> W[Celery worker takes a lease]
+    W --> G[LangGraph: triage, context, research,<br/>draft, quality, router]
+    G -. checkpoint after each step .-> CP[(PostgreSQL checkpoints)]
+    G -. events .-> UI[dashboard: live progress]
+    G -- temporary error --> Q
+    G -- gave up --> F[failed: Retry button]
+    G -- may send without a person --> OUT[(outbox)]
+    G -- otherwise --> I{{interrupt: waits for a person}}
+    I --> P[PATCH: approve, edit or reject]
+    P -- one transaction --> OUT
+    P --> R[worker resumes the same thread]
+    OUT --> S[worker sends by SMTP]
+    S --> SENT[sent / failed]
+    S -- no clear answer --> ASK[unclear: a person decides]
+    SWEEP[scheduler: sweep every 30 s] -. requeues lost work .-> Q
+```
+
+## Choices and their limits
+
+**Save first.** No AI call happens before the item is committed. A provider's message ID
+(or the webhook token when there is none) is unique per business, so a redelivery makes no
+second item. A webhook is remembered as received only after the save, so a failed save can
+be retried. Limit: two messages with no message ID and different signatures cannot be
+recognised as the same one. The API de-duplicates only when `source_ref` is given.
+
+**The database is the truth, the queue is a hint.** Jobs carry only an ID and are
+acknowledged after the work. If Redis loses a job or is down, the sweep queues it again.
+A worker holds a lease on the item and renews it; only the lease holder writes the result.
+After a worker dies, another continues once the lease runs out (2 minutes by default).
+Attempts are limited (5), with growing waits, then the item shows as failed.
+
+**Customer history** given to the draft writer is limited to earlier messages from the same
+sender address to the same business, and an automatic or approved reply goes to that address.
+
+**One checkpoint thread per item.** A later run continues at the step that did not finish.
+The step that was interrupted runs again, so its model calls can be paid twice; finished
+steps are not repeated. Agents re-raise temporary errors (rate limit, timeout, 5xx). Other
+model errors keep the old behaviour: the step degrades and a person reviews the result.
+
+**Approval is a LangGraph interrupt.** The thread stops after the quality check and routing.
+Who decided is settled by one `UPDATE ... WHERE status = 'pending_human'` in the items
+table, not by the graph. The worker then resumes the thread with that stored decision.
+
+**Transactional outbox.** The decision and the outgoing message are committed together.
+There is one message per item. **SMTP cannot guarantee exactly once.** If the connection
+breaks after the message was handed to the server, or a worker dies while sending, nobody
+knows whether it arrived. It is marked "unclear" and is not sent again unless a person
+chooses to. The remaining gap: that person can be wrong, and the customer gets it twice.
+
+**Sending is off by default.** `OUTBOUND_SENDING_ENABLED=false` means nothing is e-mailed.
+Replies approved meanwhile are held; after switching sending on, each needs "Send now".
+Sending without a person also needs `AUTO_SEND_ENABLED=true`.
+
+**Live progress** is a list of stored events. The stream reads it from the database, so a
+reload or reconnect continues correctly. It polls every 0.3 s per open stream, which is
+fine for a team's dashboard and not for thousands of viewers.
+
+**Not covered.** Checkpoints and events contain customer text and are not deleted with old
+items automatically (events are removed with their item, checkpoints are not). There are
+no provider-wide rate limits shared between workers; a rate-limited step backs off and is
+retried. Anyone who can write to the database can change checkpoints, so protect it.
+
+## Upgrade note
+
+The checkpointer needs `interrupt()`, which the former `langgraph` 0.2.28 does not have.
+`langgraph` 0.6 was chosen over 1.x because 1.x needs the LangChain 1.x family. It required
+newer 0.3 releases of `langchain`, `langchain-core` and the related packages.

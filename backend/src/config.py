@@ -52,6 +52,18 @@ class Settings(BaseSettings):
     # another customer of the same business.
     auto_learn_enabled: bool = False
 
+    # Master switch for outgoing e-mail, approved or automatic. OFF by default:
+    # while off, approved replies are stored as "held" and nothing is sent.
+    outbound_sending_enabled: bool = False
+
+    # Background processing (Celery, Redis broker)
+    celery_queue: str = "nexus"
+    lease_seconds: int = 120          # a worker that stops renewing loses the item
+    max_attempts: int = 5             # per item, including crashed attempts
+    retry_base_seconds: int = 10      # 10, 20, 40, 80 ...
+    requeue_after_seconds: int = 300  # a queued job this old is treated as lost
+    send_max_attempts: int = 5
+
     @property
     def origins_list(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]

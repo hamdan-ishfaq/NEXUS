@@ -45,6 +45,11 @@ class AgentState(TypedDict):
     route:              Optional[str]   # auto | human
     route_reason:       Optional[str]
 
+    # ── Send gate and human review ──────────────────────────────────────────
+    source:             Optional[str]   # where the item came from
+    auto_reply_allowed: bool            # the mailbox's own auto-reply toggle
+    review:             Optional[dict]  # the reviewer's decision, set on resume
+
     # ── Error tracking ─────────────────────────────────────────────────────
     error:              Optional[str]
     current_agent:      Optional[str]
