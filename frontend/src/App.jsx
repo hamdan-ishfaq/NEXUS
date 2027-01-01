@@ -1,46 +1,27 @@
-import Dashboard from './pages/Dashboard'
 import AuthPage from './pages/AuthPage'
+import Dashboard from './pages/Dashboard'
 import ShareView from './pages/ShareView'
-import ParticleField from './components/ParticleField'
+import StartPage from './pages/start/StartPage'
+import { Wallpaper } from './components/ui'
 import { AuthProvider, useAuth } from './lib/AuthContext'
+import { useRoute } from './lib/router'
 
-function AppInner() {
+function Screen() {
   const { user, loading } = useAuth()
-  const isShare = window.location.pathname.startsWith('/share/')
-
-  if (isShare) {
-    return (
-      <div className="noise min-h-screen bg-bg relative overflow-x-hidden">
-        <ParticleField />
-        <div className="relative z-10"><ShareView /></div>
-      </div>
-    )
-  }
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-bg flex items-center justify-center">
-        <p className="font-mono text-[9px] tracking-widest text-muted uppercase animate-pulse">
-          Loading...
-        </p>
-      </div>
-    )
-  }
-
-  return (
-    <div className="noise min-h-screen bg-bg relative overflow-x-hidden">
-      <ParticleField />
-      <div className="relative z-10">
-        {user ? <Dashboard /> : <AuthPage />}
-      </div>
-    </div>
-  )
+  const { page } = useRoute()
+  if (window.location.pathname.startsWith('/share/')) return <ShareView />
+  if (loading) return <p role="status" className="p-6">Loading...</p>
+  if (user) return <Dashboard />
+  if (page === 'signin') return <AuthPage key="login" mode="login" />
+  if (page === 'signup') return <AuthPage key="register" mode="register" />
+  return <StartPage />
 }
 
 export default function App() {
   return (
     <AuthProvider>
-      <AppInner />
+      <Wallpaper />
+      <Screen />
     </AuthProvider>
   )
 }

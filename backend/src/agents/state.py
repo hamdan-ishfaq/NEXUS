@@ -21,6 +21,7 @@ class AgentState(TypedDict):
     urgency:            Optional[int]   # 1-5
     triage_confidence:  Optional[float]
     triage_reasoning:   Optional[str]
+    needs_lookup:       Optional[bool]  # the reply needs facts the documents cannot hold
 
     # ── Context output ─────────────────────────────────────────────────────
     kb_passages:        Optional[list[dict]]  # [{text, score, source}]
@@ -30,15 +31,22 @@ class AgentState(TypedDict):
     research_summary:   Optional[str]
     extracted_fields:   Optional[dict]        # document mode only
     research_mode:      Optional[str]         # email | document
+    research_runs:      Optional[int]
+    tool_calls:         Optional[list[dict]]  # [{tool, args, result}]
+    action_tools:       Optional[list[str]]   # the actions that could be proposed
+    proposed_actions:   Optional[list[dict]]  # [{server, tool, arguments}], a person decides
 
     # ── Draft output ───────────────────────────────────────────────────────
     draft_response:     Optional[str]
     draft_sources:      Optional[list[str]]
     draft_confidence:   Optional[float]
+    answers_everything: Optional[bool]  # the writer's own word; if not, a person decides
 
     # ── Quality check output ───────────────────────────────────────────────
     quality_score:      Optional[float]
     quality_critique:   Optional[str]
+    verdict:            Optional[str]   # ready | rewrite | needs_evidence | needs_person
+    missing:            Optional[str]   # what the next research round should look for
     retry_count:        int
 
     # ── Routing decision ───────────────────────────────────────────────────

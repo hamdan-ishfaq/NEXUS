@@ -22,15 +22,16 @@ from psycopg.rows import dict_row
 from sqlalchemy import func, or_, update
 
 from src import jobs, syncdb
-from src.agents.errors import is_temporary
+from src.agents.errors import is_temporary, retry_after
 from src.agents.graph import build_graph, initial_state
 from src.agents.routing import AUTO, flagged_would_auto
 from src.config import get_settings
-from src.db import Item, ItemCategory, ItemEvent, ItemStatus
+from src.db import Item, ItemCategory, ItemAction, ItemEvent, ItemStatus
 from src.services.outbox import outgoing_message
 
 logger = logging.getLogger(__name__)
 
+MAX_WAIT = 3600   # seconds; a provider may ask for a day
 ACTIVE = (ItemStatus.PENDING, ItemStatus.TRIAGING)
 _SETUP_LOCK = 7_301_933  # any number; serialises the checkpointer's own migrations
 
@@ -43,21 +44,36 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _tables_ready(connection) -> bool:
+    """Asked each time: the database may have been rebuilt while this process ran."""
+    if connection.execute("SELECT to_regclass('checkpoint_migrations') AS t").fetchone()["t"] is None:
+        return False
+    latest = connection.execute("SELECT max(v) AS v FROM checkpoint_migrations").fetchone()["v"]
+    return latest is not None and latest >= len(PostgresSaver.MIGRATIONS) - 1
+
+
+def prepare_checkpoints() -> None:
+    """Create the checkpoint tables. Called at startup, so no message has to wait for it."""
+    with checkpointer():
+        pass
+
+
 @contextmanager
 def checkpointer():
     url = syncdb.database_url("")
     with psycopg.connect(url, autocommit=True, prepare_threshold=0,
                          row_factory=dict_row) as connection:
         saver = PostgresSaver(connection)
-        # try-lock and poll: a blocked lock would stall CREATE INDEX CONCURRENTLY
-        while not connection.execute(
-            "SELECT pg_try_advisory_lock(%s) AS ok", (_SETUP_LOCK,)
-        ).fetchone()["ok"]:
-            time.sleep(0.1)
-        try:
-            saver.setup()
-        finally:
-            connection.execute("SELECT pg_advisory_unlock(%s)", (_SETUP_LOCK,))
+        if not _tables_ready(connection):
+            # try-lock and poll: a blocked lock would stall CREATE INDEX CONCURRENTLY
+            while not connection.execute(
+                "SELECT pg_try_advisory_lock(%s) AS ok", (_SETUP_LOCK,)
+            ).fetchone()["ok"]:
+                time.sleep(0.1)
+            try:
+                saver.setup()
+            finally:
+                connection.execute("SELECT pg_advisory_unlock(%s)", (_SETUP_LOCK,))
         yield saver
 
 
@@ -173,7 +189,7 @@ def process_item(item_id: str) -> str:
         return "lost"
     except Exception as error:
         logger.exception("[WORKER] Processing %s failed (attempt %s)", item.id, item.attempts)
-        return _record_failure(item.id, token, item.attempts, is_temporary(error))
+        return _record_failure(item.id, token, item.attempts, is_temporary(error), retry_after(error))
 
 
 def _category(value) -> ItemCategory | None:
@@ -207,6 +223,7 @@ def _finish(item_id, token, state: dict) -> str:
                 quality_score=state.get("quality_score"),
                 quality_critique=state.get("quality_critique"),
                 retry_count=state.get("retry_count") or 0,
+                tool_calls=state.get("tool_calls"),
                 route_reason=reason,
                 resolved_at=_now() if automatic else None,
                 lease_token=None, lease_expires_at=None,
@@ -215,6 +232,8 @@ def _finish(item_id, token, state: dict) -> str:
         ).scalar_one_or_none()
         if item is None:
             return "lost"
+        for action in state.get("proposed_actions") or []:
+            session.add(ItemAction(item_id=item_id, status="proposed", **action))
         if automatic:
             message = outgoing_message(item, item.draft_response)
             session.add(message)
@@ -236,12 +255,14 @@ def _finish(item_id, token, state: dict) -> str:
     return "done"
 
 
-def _record_failure(item_id, token, attempts: int, temporary: bool) -> str:
+def _record_failure(item_id, token, attempts: int, temporary: bool, wait: int = 0) -> str:
     settings = get_settings()
     retry = temporary and attempts < settings.max_attempts
-    delay = settings.retry_base_seconds * 2 ** (attempts - 1)
+    delay = max(settings.retry_base_seconds * 2 ** (attempts - 1), min(wait, MAX_WAIT))
     if retry:
-        message = "A temporary error occurred. Trying again."
+        message = ("The AI service's limit is used up for now. This continues by itself "
+                   f"in about {round(delay / 60)} minutes." if delay >= 120
+                   else "A temporary error occurred. Trying again.")
         values = {"next_attempt_at": _now() + timedelta(seconds=delay),
                   "queued_at": _now() + timedelta(seconds=delay)}
     else:

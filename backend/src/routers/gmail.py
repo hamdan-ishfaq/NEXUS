@@ -16,9 +16,9 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.auth import get_current_user, require_member
+from src.auth import get_business_access, get_current_user, require_member
 from src.config import get_settings
-from src.db import User, get_db
+from src.db import Business, User, get_db
 import json
 import redis as _redis
 
@@ -66,6 +66,12 @@ async def require_gmail_member(
     if not business_id:
         raise HTTPException(status_code=404, detail="Gmail is not linked to a business")
     return str((await require_member(db, current_user, business_id)).id)
+
+
+@router.get("/linked/{business_id}")
+async def gmail_linked(business: Business = Depends(get_business_access)):
+    """Whether the deployment's one mailbox belongs to this business."""
+    return {"linked": os.getenv("WEBHOOK_DEFAULT_BUSINESS_ID", "") == str(business.id)}
 
 
 # ---------------------------------------------------------------------------

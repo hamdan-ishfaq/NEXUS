@@ -17,11 +17,17 @@ from src.config import get_settings  # noqa: E402  (must follow load_dotenv)
 settings = get_settings()
 settings.check_startup()  # refuse to start with missing or weak secrets
 
+from src.observability import setup_logging, setup_sentry  # noqa: E402
+
+setup_logging()
+setup_sentry()
+
 from src.db import init_db, close_db  # noqa: E402  (must follow load_dotenv)
 from src.http import (  # noqa: E402  (must follow load_dotenv)
     RequestMiddleware, http_error_handler, validation_error_handler,
 )
 from src.ratelimit import close_redis  # noqa: E402  (must follow load_dotenv)
+from src.mcp_server import endpoint as mcp_endpoint  # noqa: E402  (must follow load_dotenv)
 from src.routers.items import router as items_router  # noqa: E402  (must follow load_dotenv)
 from src.routers.businesses import router as businesses_router  # noqa: E402  (must follow load_dotenv)
 from src.routers.stream import router as stream_router  # noqa: E402  (must follow load_dotenv)
@@ -31,15 +37,25 @@ from src.routers.webhook import router as webhook_router  # noqa: E402  (must fo
 from src.routers.analytics import router as analytics_router  # noqa: E402  (must follow load_dotenv)
 from src.routers.share import router as share_router  # noqa: E402  (must follow load_dotenv)
 from src.routers.gmail import router as gmail_router  # noqa: E402  (must follow load_dotenv)
+from src.routers.health import router as health_router  # noqa: E402  (must follow load_dotenv)
+from src.routers.keys import router as keys_router  # noqa: E402  (must follow load_dotenv)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db_url = os.getenv("DATABASE_URL", "postgresql+asyncpg://nexus:nexus_password@localhost:5433/nexus_db")
     await init_db(db_url)
+    stop_jobs = None
+    if settings.run_jobs_in_api:
+        from src import inline
 
-    yield
+        stop_jobs = inline.start()
 
+    async with mcp_endpoint.running():
+        yield
+
+    if stop_jobs:
+        stop_jobs()
     await close_redis()
     await close_db()
 
@@ -76,6 +92,9 @@ app.include_router(webhook_router)
 app.include_router(analytics_router)
 app.include_router(share_router)
 app.include_router(gmail_router)
+app.include_router(health_router)
+app.include_router(keys_router)
+app.mount("/mcp", mcp_endpoint)
 
 
 @app.get("/health")

@@ -51,7 +51,7 @@ def client():
 
 
 class FakeEmbeddings(Embeddings):
-    """Stands in for HuggingFaceEmbeddings: hashed word counts, no model download."""
+    """Stands in for the embedding model: hashed word counts, no model download."""
 
     DIM = 64
 
@@ -73,10 +73,10 @@ class FakeEmbeddings(Embeddings):
 
 @pytest.fixture(autouse=True)
 def _stub_embeddings(monkeypatch):
-    """Tests never download the sentence-transformers model, and never call Cohere."""
-    from langchain_community import embeddings
+    """Tests never load the embedding model, and never call Cohere."""
+    from src.services import embeddings
 
-    monkeypatch.setattr(embeddings, "HuggingFaceEmbeddings", FakeEmbeddings)
+    monkeypatch.setattr(embeddings, "get_embeddings", FakeEmbeddings)
     monkeypatch.delenv("COHERE_API_KEY", raising=False)
 
 
@@ -104,10 +104,11 @@ class Queue:
         return True
 
     def run(self):
-        from src.services import outbox, processing
+        from src.services import actions, outbox, processing
 
         handlers = {jobs.PROCESS: processing.process_item,
-                    jobs.RESUME: processing.resume_review, jobs.DELIVER: outbox.deliver}
+                    jobs.RESUME: processing.resume_review, jobs.DELIVER: outbox.deliver,
+                    jobs.ACT: actions.run_action}
         results = []
         while self.jobs:
             task, object_id = self.jobs.pop(0)

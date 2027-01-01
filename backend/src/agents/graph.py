@@ -3,7 +3,10 @@ NEXUS LangGraph Pipeline
 Wires all agents into a state machine with conditional routing.
 
 Flow:
-  triage → context → research → draft → quality → [retry loop] → router
+  triage → context → research → draft → quality → router
+                  └─ skipped when the documents are enough
+                        quality → draft      (rewrite)
+                        quality → research   (a fact is missing)
     → send_gate → END                      (may be sent without a person)
     → send_gate → review → END             (pauses until a person decides)
 """
@@ -18,7 +21,7 @@ from src.agents.triage  import triage_agent
 from src.agents.context import context_agent
 from src.agents.research import research_agent
 from src.agents.draft   import draft_agent
-from src.agents.quality import quality_agent, should_retry
+from src.agents.quality import after_quality, quality_agent
 from src.agents.routing import (
     AUTO, HUMAN, WOULD_AUTO_PREFIX, auto_send_enabled, decide_route,
 )
@@ -110,6 +113,14 @@ def review_node(state: AgentState) -> dict:
     return result
 
 
+def after_context(state: AgentState) -> str:
+    """Research costs the most, so it runs only when the passages cannot be enough."""
+    is_document = "document" in (state.get("item_type"), state.get("category"))
+    if is_document or state.get("needs_lookup") is not False or not state.get("kb_passages"):
+        return "research"
+    return "draft"
+
+
 NODES = {
     "triage":   triage_agent,
     "context":  context_agent,
@@ -144,22 +155,13 @@ def build_graph(checkpointer=None, on_step=None):
     graph.add_node("send_gate", send_gate_node)
     graph.add_node("decide", review_node)  # "review" is taken by the state key
 
-    # Linear edges
     graph.set_entry_point("triage")
     graph.add_edge("triage",   "context")
-    graph.add_edge("context",  "research")
+    graph.add_conditional_edges("context", after_context, ["research", "draft"])
     graph.add_edge("research", "draft")
     graph.add_edge("draft",    "quality")
 
-    # Conditional edge after quality check
-    graph.add_conditional_edges(
-        "quality",
-        should_retry,
-        {
-            "retry": "draft",    # loop back to draft with critique
-            "route": "router",   # proceed to routing decision
-        },
-    )
+    graph.add_conditional_edges("quality", after_quality, ["draft", "research", "router"])
 
     graph.add_edge("router", "send_gate")
     graph.add_conditional_edges(

@@ -5,6 +5,7 @@ POST /auth/login     — returns JWT
 GET  /auth/me        — current user info
 """
 from __future__ import annotations
+import secrets
 import uuid
 from datetime import datetime
 
@@ -16,6 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import get_db, User, Business, BusinessUser, UserRole
 from src.auth import create_access_token, get_current_user
+from src.config import get_settings
+from src.services.demo import DEMO_DOMAIN, is_demo_email
 from src.ratelimit import limit_login, limit_register, reset_login
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -59,6 +62,9 @@ class MeResponse(BaseModel):
 @router.post("/register", response_model=TokenResponse, status_code=201,
              dependencies=[Depends(limit_register)])
 async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
+    if is_demo_email(body.email):
+        raise HTTPException(status_code=422, detail="Use a real email address")
+
     # Check email not taken
     existing = await db.execute(select(User).where(User.email == body.email))
     if existing.scalar_one_or_none():
@@ -102,6 +108,38 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
     token = create_access_token(str(user.id), user.email)
     return TokenResponse(
         access_token  = token,
+        user_id       = str(user.id),
+        email         = user.email,
+        business_id   = str(business.id),
+        business_name = business.name,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Demo — a throwaway workspace per visitor, only while DEMO_MODE is on
+# ---------------------------------------------------------------------------
+
+@router.get("/demo")
+async def demo_available():
+    return {"enabled": get_settings().demo_mode}
+
+
+@router.post("/demo", response_model=TokenResponse, status_code=201,
+             dependencies=[Depends(limit_register)])
+async def open_demo(db: AsyncSession = Depends(get_db)):
+    """Deleted after a day by the sweep. Nobody knows the password, so the token is the only way in."""
+    if not get_settings().demo_mode:
+        raise HTTPException(status_code=404, detail="The demo is switched off")
+    name = secrets.token_hex(8)
+    user = User(id=uuid.uuid4(), email=f"visitor-{name}{DEMO_DOMAIN}", role=UserRole.OWNER,
+                password_hash=pwd_ctx.hash(secrets.token_urlsafe(32)))
+    business = Business(id=uuid.uuid4(), name="Demo shop", slug=f"demo-{name}")
+    db.add_all([user, business])
+    await db.flush()
+    db.add(BusinessUser(id=uuid.uuid4(), user_id=user.id, business_id=business.id, role=UserRole.OWNER))
+    await db.commit()
+    return TokenResponse(
+        access_token  = create_access_token(str(user.id), user.email),
         user_id       = str(user.id),
         email         = user.email,
         business_id   = str(business.id),

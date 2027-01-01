@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
 
+from src.config import async_database_url
+
 
 class Base(DeclarativeBase):
     pass
@@ -140,6 +142,7 @@ class Item(Base):
     quality_score   = Column(Float, nullable=True)
     quality_critique = Column(Text, nullable=True)
     retry_count     = Column(Integer, default=0, nullable=False)
+    tool_calls      = Column(JSON, nullable=True)             # [{tool, args, result}] the agents made
 
     # Final
     route_reason    = Column(Text, nullable=True)
@@ -223,6 +226,41 @@ class Outbox(Base):
 Index("ix_outbox_status", Outbox.status, Outbox.next_attempt_at)
 
 
+class ItemAction(Base):
+    """
+    Something an agent proposed to do through a tool server, such as a refund.
+    proposed -> declined, or approved -> running -> done | failed | unclear.
+    Only a person moves it on from proposed, failed or unclear.
+    """
+    __tablename__ = "item_actions"
+
+    id          = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    item_id     = Column(UUID(as_uuid=True), ForeignKey("items.id", ondelete="CASCADE"), nullable=False, index=True)
+    server      = Column(String(100), nullable=False)
+    tool        = Column(String(100), nullable=False)
+    arguments   = Column(JSON, nullable=False)
+    status      = Column(String(20), nullable=False, default="proposed")
+    result      = Column(Text, nullable=True)
+    decided_by  = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    lease_expires_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    queued_at   = Column(TIMESTAMP(timezone=True), nullable=True)
+    created_at  = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    finished_at = Column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class ApiKey(Base):
+    """Lets an assistant use one business through /mcp. Only a hash is stored."""
+    __tablename__ = "api_keys"
+
+    id           = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    business_id  = Column(UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_by   = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    name         = Column(String(100), nullable=False)
+    key_hash     = Column(String(64), unique=True, nullable=False)
+    created_at   = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    last_used_at = Column(TIMESTAMP(timezone=True), nullable=True)
+
+
 class AgentTrace(Base):
     """Full reasoning chain — one row per agent per item."""
     __tablename__ = "agent_traces"
@@ -251,6 +289,7 @@ class KBDoc(Base):
     filename    = Column(String(255), nullable=False)
     source_type = Column(String(50), nullable=False, default="upload")  # upload / approved
     chunk_count = Column(Integer, default=0, nullable=False)
+    content     = Column(Text, nullable=True)  # title, blank line, text; restores a wiped disk
     created_at  = Column(TIMESTAMP(timezone=True), default=datetime.utcnow, nullable=False)
 
     business = relationship("Business", back_populates="kb_docs")
@@ -264,7 +303,9 @@ async_session_maker = None
 
 async def init_db(database_url: str) -> None:
     global engine, async_session_maker
-    engine = create_async_engine(database_url, echo=False, future=True)
+    # pre_ping: a database that sleeps when idle (Neon) drops pooled connections.
+    engine = create_async_engine(async_database_url(database_url), echo=False, future=True,
+                                 pool_pre_ping=True)
     async_session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 

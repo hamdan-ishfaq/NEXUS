@@ -47,6 +47,11 @@ def decide_route(state: Mapping[str, Any]) -> tuple[str, str]:
         return HUMAN, (
             f"Quality score {score:.2f} below {AUTO_SCORE_THRESHOLD:.2f} — queued for human review"
         )
+    if state.get("proposed_actions"):
+        return HUMAN, "An action needs approval — queued for human review"
+    # Either one is enough: the quality check alone has passed replies that only promise an answer.
+    if state.get("verdict") not in (None, "ready") or state.get("answers_everything") is False:
+        return HUMAN, "The documents and tools do not settle this — queued for human review"
     if category not in AUTO_CATEGORIES:
         return HUMAN, f"Category '{category}' is not auto-handled — queued for human review"
 

@@ -18,6 +18,7 @@ WINDOW = 300             # seconds
 LOGIN_PER_ACCOUNT = 10   # per client address and email, per window
 LOGIN_PER_ADDRESS = 50
 REGISTER_PER_ADDRESS = 20
+MCP_PER_KEY = 300
 
 _client: redis.Redis | None = None
 
@@ -79,6 +80,10 @@ async def reset_login(request: Request, email: str) -> None:
 
 async def limit_register(request: Request) -> None:
     await _hit(f"nexus:rl:register:{_address(request)}", REGISTER_PER_ADDRESS)
+
+
+async def limit_key(key_id) -> None:
+    await _hit(f"nexus:rl:mcp:{key_id}", MCP_PER_KEY)
 
 
 async def was_claimed(key: str) -> bool:

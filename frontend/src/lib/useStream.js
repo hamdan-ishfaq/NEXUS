@@ -21,6 +21,7 @@ function fromServer(row, previous) {
 
 export function useStream(businessId) {
   const [items, setItems] = useState([])
+  const [listState, setListState] = useState('loading') // loading | ok | error
   const following = useRef(new Set())   // item ids with an open event stream
   const cursors = useRef(new Map())     // item id -> last event id seen
   const abort = useRef(null)
@@ -34,10 +35,12 @@ export function useStream(businessId) {
   }, [change])
 
   const load = useCallback(async () => {
+    const signal = abort.current?.signal
     try {
-      const r = await apiFetch(`${API}/api/items?business_id=${businessId}&limit=20`, { signal: abort.current?.signal })
-      if (!r.ok) return []
+      const r = await apiFetch(`${API}/api/items?business_id=${businessId}&limit=50`, { signal })
+      if (!r.ok) throw new Error(`${r.status}`)
       const rows = await r.json()
+      setListState('ok')
       setItems(prev => {
         const known = new Map(prev.map(i => [i.id, i]))
         const added = rows.filter(row => !known.has(row.id)).map(row => fromServer(row))
@@ -49,9 +52,23 @@ export function useStream(businessId) {
       })
       return rows
     } catch {
+      if (signal?.aborted) return [] // the screen went away; nothing failed
+      setListState(state => (state === 'ok' ? 'ok' : 'error'))
       return [] // the next poll tries again
     }
   }, [businessId])
+
+  // The stored item has what the events do not carry: sources, critique, delivery.
+  const refresh = useCallback(async id => {
+    try {
+      const r = await apiFetch(`${API}/api/items/${id}`, { signal: abort.current?.signal })
+      if (!r.ok) return
+      const row = await r.json()
+      if (row?.id === id && !PROCESSING.includes(row.status)) replace(row)
+    } catch {
+      // the next poll brings it
+    }
+  }, [replace])
 
   // Applies one stored event of one item.
   const apply = useCallback((id, event, data) => {
@@ -79,10 +96,11 @@ export function useStream(businessId) {
         quality_score: data.quality_score,
         draft_response: data.draft_response,
       }))
+      refresh(id)
     } else if (event === 'error') {
       change(id, () => ({ status: 'failed', activeStep: null, processing_error: data.error }))
     }
-  }, [change])
+  }, [change, refresh])
 
   const readItem = useCallback((res, id) => readEvents(res, (event, data, eventId) => {
     if (eventId) cursors.current.set(id, eventId)
@@ -119,9 +137,10 @@ export function useStream(businessId) {
     }
   }, [load, follow])
 
-  const submit = useCallback(async (business, text, itemType = 'email') => {
+  const submit = useCallback(async (business, text, itemType = 'email', onStart) => {
     const tempId = 'temp-' + Math.random().toString(36).slice(2) + '-' + Date.now()
 
+    onStart?.(tempId)
     // Add pending card immediately
     setItems(prev => [{
       id: tempId,
@@ -148,6 +167,7 @@ export function useStream(businessId) {
           setItems(prev => prev
             .filter(item => item.id !== id)
             .map(item => (item.id === tempId ? { ...item, id, status: 'pending' } : item)))
+          onStart?.(id)
         }
         if (eventId) cursors.current.set(id, eventId)
         apply(id, event, data)
@@ -185,8 +205,10 @@ export function useStream(businessId) {
     ...(body ? { body: JSON.stringify(body) } : {}),
   }), [send])
 
-  const approve = useCallback((itemId, action = 'approve', editedResponse = null) => (
-    post(`/api/items/${itemId}`, 'PATCH', { action, ...(editedResponse ? { edited_response: editedResponse } : {}) })
+  const approve = useCallback((itemId, action = 'approve', editedResponse = null, actions = []) => (
+    post(`/api/items/${itemId}`, 'PATCH', {
+      action, approved_actions: actions, ...(editedResponse ? { edited_response: editedResponse } : {}),
+    })
   ), [post])
 
   const retry = useCallback(async itemId => {
@@ -198,5 +220,9 @@ export function useStream(businessId) {
     post(`/api/items/${itemId}/delivery`, 'POST', { action })
   ), [post])
 
-  return { items, submit, approve, retry, deliver }
+  const resolveAction = useCallback((itemId, actionId, action) => (
+    post(`/api/items/${itemId}/actions/${actionId}`, 'POST', { action })
+  ), [post])
+
+  return { items, listState, reload: load, submit, approve, retry, deliver, resolveAction }
 }

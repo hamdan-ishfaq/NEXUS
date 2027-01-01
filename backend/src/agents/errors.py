@@ -5,7 +5,6 @@ back, so the worker can retry the step later from its checkpoint.
 from __future__ import annotations
 
 import httpx
-import openai
 import psycopg
 import psycopg2
 import redis
@@ -13,7 +12,6 @@ from sqlalchemy.exc import OperationalError
 
 TEMPORARY = (
     ConnectionError, TimeoutError, httpx.TransportError,
-    openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError,
     psycopg.OperationalError, psycopg2.OperationalError, OperationalError,
     redis.ConnectionError, redis.TimeoutError,
 )
@@ -24,7 +22,7 @@ def is_temporary(error: BaseException | None) -> bool:
     seen: set[int] = set()
     while error is not None and id(error) not in seen:
         seen.add(id(error))
-        # status_code covers the Groq SDK, whose classes are not OpenAI's
+        # status_code covers the Groq SDK
         if isinstance(error, TEMPORARY) or getattr(error, "status_code", None) in _STATUS:
             return True
         if type(error).__name__ in ("APIConnectionError", "APITimeoutError"):
@@ -36,3 +34,15 @@ def is_temporary(error: BaseException | None) -> bool:
 def raise_if_temporary(error: BaseException) -> None:
     if is_temporary(error):
         raise error
+
+
+def retry_after(error: BaseException | None) -> int:
+    """Seconds the provider asked us to wait, 0 if it did not say."""
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        value = getattr(getattr(error, "response", None), "headers", {}).get("retry-after", "")
+        if str(value).isdigit():
+            return int(value)
+        error = error.__cause__ or error.__context__
+    return 0

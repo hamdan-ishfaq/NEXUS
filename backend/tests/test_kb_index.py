@@ -5,6 +5,8 @@ of the same business, and never by another business.
 The embedding model is replaced by FakeEmbeddings (conftest.py), so nothing is
 downloaded. Search goes through the same _hybrid_search the draft agent uses.
 """
+import os
+
 import pytest
 
 from src.agents.context import _hybrid_search
@@ -176,3 +178,75 @@ def test_indexing_failure_is_reported_and_nothing_is_saved(client, tenants, monk
     assert upload.json()["detail"] == kb_service.KB_INDEX_FAILED
     assert crawl.json()["detail"] == kb_service.KB_INDEX_FAILED
     assert client.get(url, headers=a.headers).json() == []
+
+
+# ── A disk that gets wiped, or a second machine ───────────────────────────────
+
+def _add(client, tenant, title, content):
+    saved = client.post(f"/api/businesses/{tenant.business_id}/kb", headers=tenant.headers,
+                        json={"title": title, "content": content})
+    assert saved.status_code == 201, saved.text
+    return saved.json()["id"]
+
+
+def _wipe(business_id):
+    import shutil
+
+    from src.services.kb_service import kb_base_path
+
+    shutil.rmtree(kb_base_path() / business_id)
+
+
+def test_documents_come_back_after_the_disk_is_wiped(client, tenants):
+    a, b = tenants
+    _add(client, a, "Shipping", "Parcels leave the warehouse every Tuesday morning.")
+    _wipe(a.business_id)
+
+    assert "Tuesday" in _texts(_hybrid_search("parcels leave warehouse tuesday", a.business_id))
+    assert _hybrid_search("parcels leave warehouse tuesday", b.business_id) == []
+
+
+def test_adding_after_a_wipe_keeps_the_earlier_documents(client, tenants):
+    a, _ = tenants
+    _add(client, a, "Shipping", "Parcels leave the warehouse every Tuesday morning.")
+    _wipe(a.business_id)
+    _add(client, a, "Gifts", "Gift cards expire after two years of inactivity.")
+
+    assert "Tuesday" in _texts(_hybrid_search("parcels leave warehouse tuesday", a.business_id))
+
+
+def test_another_machines_copy_follows_a_deletion(client, tenants, tmp_path, monkeypatch):
+    a, _ = tenants
+    keep = "Refunds are paid back within thirty days of the return."
+    _add(client, a, "Refunds", keep)
+    gone = _add(client, a, "Gifts", "Gift cards expire after two years of inactivity.")
+    api_disk = os.environ["KB_BASE_PATH"]
+
+    monkeypatch.setenv("KB_BASE_PATH", str(tmp_path))  # the worker's own disk
+    assert "expire" in _texts(_hybrid_search("gift cards expire inactivity", a.business_id))
+    monkeypatch.setenv("KB_BASE_PATH", api_disk)
+    assert client.delete(f"/api/businesses/{a.business_id}/kb/{gone}",
+                         headers=a.headers).status_code == 204
+    monkeypatch.setenv("KB_BASE_PATH", str(tmp_path))
+
+    found = _texts(_hybrid_search("gift cards expire inactivity", a.business_id))
+    assert "expire" not in found and "thirty days" in found
+
+
+def test_a_document_saved_before_this_change_is_copied_to_the_database(client, tenants):
+    from sqlalchemy import select, update
+
+    from src import syncdb
+    from src.db import KBDoc
+
+    a, _ = tenants
+    doc_id = _add(client, a, "Old", "Gift cards expire after two years of inactivity.")
+    with syncdb.session() as session:
+        session.execute(update(KBDoc).where(KBDoc.id == doc_id).values(content=None))
+        session.commit()
+
+    _hybrid_search("gift cards", a.business_id)
+
+    with syncdb.session() as session:
+        content = session.execute(select(KBDoc.content).where(KBDoc.id == doc_id)).scalar_one()
+    assert content.startswith("Old\n\nGift cards")

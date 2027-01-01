@@ -3,11 +3,28 @@
 > An AI system that reads your inbox, understands context, drafts responses, and either sends them automatically or escalates to human review — all without manual input.
 
 ![Pipeline](https://img.shields.io/badge/LangGraph-5--Agent%20Pipeline-blue)
+![MCP](https://img.shields.io/badge/MCP-client%20%2B%20server-black)
 ![RAG](https://img.shields.io/badge/RAG-BM25%20%2B%20FAISS%20%2B%20Cohere-green)
 ![Gmail](https://img.shields.io/badge/Gmail-IMAP%20%2B%20SMTP%20Auto--Reply-red)
 ![Stack](https://img.shields.io/badge/Stack-FastAPI%20%2B%20React%20%2B%20PostgreSQL-purple)
 
 ---
+
+## Screenshots
+
+The public start page: a worked example with invented data and stored model answers. The routing decision is computed live by the same rules as the backend.
+
+![Start page with a sample message, its sources and the decision](docs/images/start.png)
+
+Review: the draft beside its sources, what was looked up in the order system, and a refund that waits for approval.
+
+![Review screen](docs/images/review.png)
+
+History: who decided, and what happened to the reply.
+
+![Message history with an unclear delivery](docs/images/history.png)
+
+The model in these screenshots is a stub, not a real language model.
 
 ## What It Does
 
@@ -27,6 +44,9 @@ Drafts are written from your knowledge base, and the writer is asked to cite the
 |--------|--------|
 | 5-agent LangGraph pipeline | ✅ |
 | Hybrid BM25 + FAISS RAG (Cohere reranking when `COHERE_API_KEY` is set) | ✅ |
+| Agents use a business's own systems over MCP; refunds and other changes wait for a person ([docs/mcp.md](docs/mcp.md)) | ✅ |
+| NEXUS as an MCP server for Claude Desktop, Cursor and others | ✅ |
+| Evaluation with the real models ([docs/evaluation.md](docs/evaluation.md)) | ✅ |
 | Gmail IMAP polling + SMTP replies (off by default) | ✅ |
 | Background workers with checkpoints, retries and an outbox | ✅ |
 | Conversation memory (same sender, same business) | ✅ |
@@ -38,7 +58,7 @@ Drafts are written from your knowledge base, and the writer is asked to cite the
 | Document Intelligence (PDF + risk flags) | ✅ |
 | LangSmith observability | ✅ |
 | JWT auth + multi-tenant isolation | ✅ |
-| Docker + GPU support | ✅ |
+| Docker (CPU only; GPU optional) | ✅ |
 
 ---
 
@@ -57,15 +77,15 @@ Inbound Email / Ticket / Document
     └──────┬──────┘  + earlier messages from the same sender
            │
     ┌──────▼──────┐
-    │  RESEARCH   │  lookup_order, web_search, entity extraction
-    └──────┬──────┘
+    │  RESEARCH   │  the business's own tools over MCP; may propose an action
+    └──────┬──────┘  skipped when the documents are enough
            │
     ┌──────▼──────┐
     │    DRAFT    │  KB-grounded response with customer history
     └──────┬──────┘
            │
     ┌──────▼──────┐
-    │   QUALITY   │  score 0-1, retry loop (max 2x with critique)
+    │   QUALITY   │  ready / rewrite (→ DRAFT) / fact missing (→ RESEARCH) / person
     └──────┬──────┘
            │
     ┌──────▼──────┐
@@ -88,19 +108,19 @@ Inbound Email / Ticket / Document
 
 ```
 Backend:      FastAPI + Celery + LangGraph 0.6 (PostgreSQL checkpointer) + SQLAlchemy
-LLM:          Groq API: llama-3.3-70b-versatile (triage, research, draft agents),
-              llama-3.1-8b-instant (quality scoring)
-              Phi-3-mini 4-bit local fallback (quality scoring only)
+LLM:          Groq API: openai/gpt-oss-120b (research, draft; GROQ_MODEL),
+              openai/gpt-oss-20b (triage, quality; GROQ_FAST_MODEL)
+              qwen/qwen3.8-27b when one is at its limit (GROQ_BACKUP_MODEL)
+Tools:        Model Context Protocol, client and server (official Python SDK)
 RAG:          FAISS + BM25 (rank_bm25) + Cohere reranking
-Embeddings:   all-MiniLM-L6-v2 (sentence-transformers, CPU; installed by the `ml` extra)
+Embeddings:   all-MiniLM-L6-v2 on ONNX Runtime (CPU)
 Database:     PostgreSQL 15 (Docker)
 Queue/cache:  Redis 7 (Docker)
 Auth:         JWT (python-jose) + bcrypt (passlib 4.0.1)
-Frontend:     React + Vite + Tailwind + Framer Motion + Three.js + Recharts
+Frontend:     React + Vite + Tailwind
 Observability: LangSmith
 Email:        Gmail IMAP + SMTP (App Password)
 Notifications: Slack Incoming Webhooks
-GPU:          CUDA 12.1 (RTX 4050, optional — Phi-3 fallback only)
 ```
 
 ---
@@ -113,18 +133,21 @@ nexus/
 │   ├── src/
 │   │   ├── agents/          # LangGraph pipeline
 │   │   │   ├── graph.py     # State machine + router + Slack notify
-│   │   │   ├── triage.py    # Agent 1: bind_tools classifier
+│   │   │   ├── triage.py    # Agent 1: category, urgency, needs a lookup?
 │   │   │   ├── context.py   # Agent 2: hybrid RAG + sender history
-│   │   │   ├── research.py  # Agent 3: fact extraction
+│   │   │   ├── research.py  # Agent 3: tool calls, proposed actions
 │   │   │   ├── draft.py     # Agent 4: KB-grounded writer
-│   │   │   ├── quality.py   # Agent 5: scorer + retry loop
-│   │   │   ├── tools.py     # 6 tools: search_kb, web_search, lookup_order...
+│   │   │   ├── quality.py   # Agent 5: verdict that steers the graph
+│   │   │   ├── tools.py     # built-in tools: search_kb, web_search
 │   │   │   └── state.py     # AgentState TypedDict
 │   │   ├── routers/         # FastAPI endpoints
 │   │   ├── services/
 │   │   │   ├── kb_service.py      # BM25 + FAISS indexing from saved KB documents
 │   │   │   ├── gmail_service.py   # IMAP poll + SMTP + whitelist
-│   │   │   └── slack_service.py   # Human review notifications
+│   │   │   ├── slack_service.py   # Human review notifications
+│   │   │   ├── tool_servers.py    # MCP client: the business's own systems
+│   │   │   └── actions.py         # Runs approved actions, at most once
+│   │   ├── mcp_server.py    # NEXUS as an MCP server at /mcp/
 │   │   ├── db.py            # SQLAlchemy models
 │   │   ├── auth.py          # JWT helpers
 │   │   ├── worker.py        # Celery tasks and schedule
@@ -134,16 +157,19 @@ nexus/
 ├── frontend/
 │   └── src/
 │       ├── pages/
-│       │   ├── Dashboard.jsx    # 6-tab ops dashboard
+│       │   ├── start/           # Public start page with the worked example
+│       │   ├── Dashboard.jsx    # App shell and navigation
+│       │   ├── ReviewPage.jsx   # Queue and the message being decided
+│       │   ├── ComposePage.jsx, DocumentsPage.jsx, HistoryPage.jsx
 │       │   ├── AuthPage.jsx     # Login/register
-│       │   └── SharePage.jsx    # Public read-only view
-│       └── components/
-│           ├── PipelineCard.jsx         # Live agent animation
-│           ├── Analytics.jsx            # 4 Recharts
-│           ├── GmailPanel.jsx           # Gmail connect/poll
-│           ├── KBPanel.jsx              # KB upload + URL crawl
-│           ├── DocumentIntelligence.jsx # PDF risk analysis
-│           └── SharePanel.jsx           # Shareable link gen
+│       │   └── ShareView.jsx    # Public read-only view
+│       ├── components/
+│       │   ├── PipelineCard.jsx         # One message: draft, sources, decision
+│       │   ├── Tour.jsx                 # First-run guided path
+│       │   ├── Analytics.jsx            # Results
+│       │   ├── GmailPanel.jsx, SharePanel.jsx
+│       │   └── KBPanel.jsx, DocumentIntelligence.jsx
+│       └── lib/routing.js       # Copy of the routing rules for the start page
 ├── docker-compose.yml
 └── data/kb/                 # saved KB documents and their indexes (gitignored)
 ```
@@ -153,10 +179,22 @@ nexus/
 ## Setup
 
 ### Prerequisites
-- Python 3.10+
+- Python 3.11.5+
 - Node 20+
 - Docker + Docker Compose
-- Groq API key (free at console.groq.com — 100k tokens/day)
+- Groq API key (free at console.groq.com; limits are per model and day)
+
+### Quick start with Docker
+
+```bash
+cp backend/.env.example backend/.env   # add GROQ_API_KEY
+docker compose up -d --build           # migrates, then API on :8002, worker, scheduler
+```
+
+Then run the frontend (step 5). Documents in `./data` from an older setup can be copied into
+the new volume with `docker compose cp ./data/. backend:/app/data/`.
+
+Hosting it, with costs and limits: [docs/deployment.md](docs/deployment.md).
 
 ### 1. Clone and configure
 
@@ -174,7 +212,7 @@ DATABASE_URL=postgresql+asyncpg://nexus:nexus_password@localhost:5433/nexus_db
 GROQ_API_KEY=your_groq_key
 COHERE_API_KEY=your_cohere_key          # free tier available
 LANGCHAIN_API_KEY=your_langsmith_key    # optional, for observability
-KB_BASE_PATH=/path/to/nexus/data/kb
+KB_BASE_PATH=../data/kb                  # relative to backend/
 WEBHOOK_DEFAULT_BUSINESS_ID=your_business_uuid
 GMAIL_USER=your@gmail.com
 GMAIL_APP_PASSWORD=your_app_password    # Google Account → 2FA → App Passwords
@@ -205,7 +243,7 @@ docker compose up -d db cache
 cd backend
 python -m venv .venv && source .venv/bin/activate
 pip install uv
-uv pip install -e ".[ml,dev]"
+uv pip install -e ".[dev]"
 alembic upgrade head
 uvicorn src.main:app --host 0.0.0.0 --port 8002 --reload
 ```
@@ -218,8 +256,7 @@ celery -A src.worker worker --loglevel=info
 celery -A src.worker beat --loglevel=info      # exactly one
 ```
 
-With Docker Compose the `worker` and `scheduler` services do this; run the migrations once
-with `docker compose run --rm backend alembic upgrade head`.
+With Docker Compose the `migrate`, `worker` and `scheduler` services do this.
 
 ### 5. Run frontend
 
@@ -229,8 +266,9 @@ npm install
 npm run dev -- --host
 ```
 
-Open `http://localhost:5173` — register an account and start processing. Registering creates
-your own business; the SAMPLE button fills in a demo message.
+Open `http://localhost:5173`. The start page needs no account. Creating a workspace creates
+your own business; "Load sample data" adds two invented documents and three messages (they go
+through your model like real ones), and a guided tour walks through one message.
 
 ### 6. Demo an inbound webhook
 
@@ -257,13 +295,25 @@ cd backend && pytest
 
 The review tests in `tests/test_item_review.py` run only when `NEXUS_TEST_DATABASE_URL` is
 set. They **drop and rebuild the `public` schema** of that database, so point it at a
-throwaway one. Frontend tests: `cd frontend && npm test`.
+throwaway one. Frontend tests and lint: `cd frontend && npm test && npm run lint`.
+
+The routing rules exist twice (`backend/src/agents/routing.py` and `frontend/src/lib/routing.js`);
+both test suites read `backend/tests/fixtures/routing_cases.json`.
+
+Browser tests run the real API, worker, scheduler and dev server with a stub model
+(`backend/tests/demo_stub.py`). They need PostgreSQL, Redis and the backend installed:
+
+```bash
+cd frontend
+npx playwright install chromium
+DATABASE_URL=... REDIS_URL=... PYTHON=../backend/.venv/bin/python npm run e2e
+```
 
 ---
 
 ## Security
 
-- Every route needs a login and membership of the business it touches, except `/health`,
+- Every route needs a login and membership of the business it touches, except `/health*`,
   register, login, share links and signed webhooks. A test fails when a new route is not covered.
 - Another business's data answers 404.
 - Login and register are rate limited in Redis.
@@ -307,7 +357,7 @@ POST /webhook/generic/{id}   — ingest from any webhook source (signed)
 2. Go to Google Account → Security → App Passwords
 3. Generate an app password for "Mail"
 4. Add to `.env` as `GMAIL_APP_PASSWORD`
-5. Connect via the GMAIL tab in the dashboard
+5. Check it under Connections (shown only to the business in `WEBHOOK_DEFAULT_BUSINESS_ID`)
 
 The scheduler polls every 5 minutes and only processes emails whose From address is exactly on the allow-list (`ALLOWED_SENDERS` in `services/gmail_service.py`); other emails are untouched. This is a filter, not proof of who wrote: a From header can be forged. An email is marked read only after it is saved.
 
@@ -315,7 +365,7 @@ The scheduler polls every 5 minutes and only processes emails whose From address
 
 ## Shareable Client Dashboard
 
-Generate a read-only link from the SHARE tab and send it to clients during sales calls. They see live automation stats, recent items, and pipeline performance — no login required, auto-refreshes every 10 seconds.
+Generate a read-only link under Connections and send it to clients during sales calls. They see live automation stats, recent items, and pipeline performance — no login required, auto-refreshes every 10 seconds.
 
 ---
 

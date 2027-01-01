@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from src import jobs, syncdb
 from src.db import Item, ItemStatus, ItemType
+from src.services.demo import check_message_limit
 
 MAX_EXTERNAL_ID = 512
 
@@ -60,6 +61,7 @@ def save_item(*, business_id, original_text: str, source: str, item_type: str = 
     ).returning(Item.id)
 
     with syncdb.session() as session:
+        check_message_limit(session, business_id)
         created = session.execute(statement).scalar_one_or_none() is not None
         session.commit()
         if created:

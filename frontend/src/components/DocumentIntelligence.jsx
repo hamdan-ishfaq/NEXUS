@@ -1,279 +1,123 @@
-import { useState, useRef } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useState } from 'react'
+import { apiFetch, readEvents } from '../lib/api'
+import { go } from '../lib/router'
+import Progress from './card/Progress'
 
-import { apiFetch } from '../lib/api'
-const API = ''
+const words = key => key.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
+const show = value => (Array.isArray(value) ? value.join(', ') : typeof value === 'object' ? JSON.stringify(value) : String(value))
 
-const AGENTS = ['triage', 'context', 'research', 'draft', 'quality', 'router']
+function List({ title, items, problem }) {
+  if (!items?.length) return null
+  return (
+    <div className={problem ? 'problem' : 'good'}>
+      <h3>{title}</h3>
+      <ul className="list-disc pl-5">{items.map((text, i) => <li key={i}>{show(text)}</li>)}</ul>
+    </div>
+  )
+}
 
 export default function DocumentIntelligence({ businessId, onComplete }) {
-  const [dragging, setDragging]   = useState(false)
+  const [dragging, setDragging] = useState(false)
   const [processing, setProcessing] = useState(false)
-  const [agents, setAgents]       = useState([])
-  const [result, setResult]       = useState(null)
-  const [error, setError]         = useState(null)
-  const [filename, setFilename]   = useState(null)
-  const inputRef = useRef()
+  const [agents, setAgents] = useState([])
+  const [active, setActive] = useState(null)
+  const [result, setResult] = useState(null)
+  const [error, setError] = useState(null)
+  const [filename, setFilename] = useState(null)
 
-  const processFile = async (file) => {
-    if (!file || !file.name.endsWith('.pdf')) {
-      setError('Only PDF files supported')
+  const processFile = async file => {
+    if (!file || !file.name.toLowerCase().endsWith('.pdf')) {
+      setError('Only PDF files can be read. Choose a file ending in .pdf.')
       return
     }
-
     setProcessing(true)
     setAgents([])
     setResult(null)
     setError(null)
     setFilename(file.name)
 
-    const formData = new FormData()
-    formData.append('business_id', businessId)
-    formData.append('file', file)
-
+    const form = new FormData()
+    form.append('business_id', businessId)
+    form.append('file', file)
+    let id = null
+    let ended = false
     try {
-      const res = await apiFetch(`${API}/api/documents/upload`, {
-        method: 'POST',
-        body: formData,
-      })
-
+      const res = await apiFetch('/api/documents/upload', { method: 'POST', body: form })
       if (!res.ok) {
-        const err = await res.json()
-        setError(err.detail || 'Upload failed')
-        setProcessing(false)
-        return
+        const body = await res.json().catch(() => ({}))
+        throw new Error(typeof body.detail === 'string' ? body.detail : 'Upload failed')
       }
-
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-
-        const lines = buffer.split('\n')
-        buffer = lines.pop()
-
-        let event = null
-        let data = null
-        for (const line of lines) {
-          if (line.startsWith('event: ')) event = line.slice(7).trim()
-          if (line.startsWith('data: ')) {
-            try { data = JSON.parse(line.slice(6)) } catch {}
-          }
-          if (event && data) {
-            if (event === 'agent_complete') {
-              const _agent = data.agent; setAgents(prev => [...prev, _agent])
-            }
-            if (event === 'complete') {
-              setResult(data)
-              setProcessing(false)
-              if (onComplete) onComplete(data)
-            }
-            if (event === 'error') {
-              setError(data.error)
-              setProcessing(false)
-            }
-            event = null
-            data = null
-          }
+      await readEvents(res, (event, data) => {
+        id = data.item_id || id
+        if (event === 'step_started') setActive(data.agent)
+        if (event === 'agent_complete') setAgents(prev => [...prev, data.agent])
+        if (event === 'complete') {
+          ended = true
+          setResult({ ...data, id })
+          onComplete?.(data)
         }
-      }
+        if (event === 'error') {
+          ended = true
+          setError(data.error)
+        }
+      })
+      if (!ended) setError('The connection ended early. The document is saved: look under History.')
     } catch (e) {
       setError(e.message)
+    } finally {
       setProcessing(false)
     }
   }
 
-  const onDrop = (e) => {
-    e.preventDefault()
+  const drop = event => {
+    event.preventDefault()
     setDragging(false)
-    const file = e.dataTransfer.files[0]
-    if (file) processFile(file)
+    const file = event.dataTransfer.files[0]
+    if (file && !processing) processFile(file)
   }
 
-  const fields = result?.extracted_fields?.extracted_fields ?? {}
-  const unusual = result?.extracted_fields?.unusual_clauses ?? []
-  const risks   = result?.extracted_fields?.risk_flags ?? []
-  const parties = result?.extracted_fields?.key_entities?.parties ?? []
+  const extracted = result?.extracted_fields ?? {}
+  const fields = Object.entries(extracted.extracted_fields ?? {}).filter(([, v]) => v && (!Array.isArray(v) || v.length))
 
   return (
-    <div className="space-y-4">
-      {/* Drop zone */}
-      <motion.div
+    <section className="panel space-y-4" aria-labelledby="pdf-title">
+      <div>
+        <h2 id="pdf-title">Check a PDF</h2>
+        <p className="soft">A contract or invoice is read for its parties, terms and risks. A person always checks the result.</p>
+      </div>
+      <div
         onDragOver={e => { e.preventDefault(); setDragging(true) }}
         onDragLeave={() => setDragging(false)}
-        onDrop={onDrop}
-        onClick={() => !processing && inputRef.current?.click()}
-        animate={{
-          borderColor: dragging ? '#2dd4bf' : processing ? '#38bdf8' : '#1e2530',
-          backgroundColor: dragging ? 'rgba(45,212,191,0.05)' : 'transparent',
-        }}
-        className="rounded-xl border-2 border-dashed p-8 text-center cursor-pointer transition-colors"
+        onDrop={drop}
+        className="rounded-2xl border-2 border-dashed p-6 text-center"
+        style={{ borderColor: 'var(--line-strong)', background: dragging ? 'var(--hi)' : 'transparent' }}
       >
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".pdf"
-          className="hidden"
-          onChange={e => e.target.files[0] && processFile(e.target.files[0])}
-        />
-
-        {processing ? (
-          <div>
-            <div className="flex justify-center gap-1 mb-3">
-              {[0,1,2].map(i => (
-                <motion.div
-                  key={i}
-                  animate={{ scaleY: [1, 2, 1] }}
-                  transition={{ repeat: Infinity, duration: 0.8, delay: i * 0.15 }}
-                  className="w-1 h-3 bg-cyan rounded-full origin-bottom"
-                />
+        <label className="btn btn-secondary">
+          {processing ? `Reading ${filename}...` : 'Choose a PDF'}
+          <input type="file" accept=".pdf" className="sr-only" disabled={processing} onChange={e => { if (e.target.files[0]) processFile(e.target.files[0]); e.target.value = '' }} />
+        </label>
+        <p className="small soft mt-2">or drop it here, up to 10 MB</p>
+      </div>
+      {(processing || result) && <Progress done={agents} active={active} running={processing} />}
+      {error && <p role="alert" className="problem">{error}</p>}
+      {result && (
+        <div className="space-y-4 enter">
+          <h3>{filename}</h3>
+          {result.research_summary && <p>{result.research_summary}</p>}
+          {fields.length > 0 && (
+            <dl className="grid sm:grid-cols-2 gap-3">
+              {fields.map(([key, value]) => (
+                <div key={key}><dt className="small soft">{words(key)}</dt><dd className="m-0">{show(value)}</dd></div>
               ))}
-            </div>
-            <p className="font-mono text-[9px] tracking-widest text-cyan">ANALYSING {filename}</p>
-
-            {/* Agent progress */}
-            <div className="flex justify-center gap-2 mt-3">
-              {AGENTS.map(a => (
-                <span key={a} className={`font-mono text-[8px] tracking-wider ${agents.includes(a) ? 'text-green' : 'text-muted'}`}>
-                  {a.slice(0,4).toUpperCase()}
-                </span>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div>
-            <div className="w-10 h-10 rounded-lg border border-b2 flex items-center justify-center mx-auto mb-3">
-              <span className="text-lg">📄</span>
-            </div>
-            <p className="font-mono text-[10px] tracking-widest text-muted mb-1">
-              DROP PDF HERE
-            </p>
-            <p className="text-xs text-muted/60">Contract, invoice, agreement — any business document</p>
-          </div>
-        )}
-      </motion.div>
-
-      {/* Error */}
-      <AnimatePresence>
-        {error && (
-          <motion.div
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            className="rounded-lg border border-red/30 bg-red/5 px-4 py-3"
-          >
-            <p className="font-mono text-[9px] text-red tracking-widest">✗ {error}</p>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Results */}
-      <AnimatePresence>
-        {result && (
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="space-y-3"
-          >
-            {/* Summary */}
-            <div className="rounded-xl border border-b1 bg-s1/80 overflow-hidden">
-              <div className="px-4 py-3 border-b border-b1 flex items-center justify-between">
-                <p className="font-mono text-[9px] tracking-widest text-muted">DOCUMENT ANALYSIS</p>
-                <span className="font-mono text-[9px] text-cyan">{filename}</span>
-              </div>
-              <div className="p-4">
-                <p className="text-sm text-muted2 leading-relaxed">{result.research_summary}</p>
-              </div>
-            </div>
-
-            {/* Extracted fields */}
-            {Object.keys(fields).length > 0 && (
-              <div className="rounded-xl border border-b1 bg-s1/80 overflow-hidden">
-                <div className="px-4 py-3 border-b border-b1">
-                  <p className="font-mono text-[9px] tracking-widest text-muted">EXTRACTED FIELDS</p>
-                </div>
-                <div className="p-4 grid grid-cols-2 gap-3">
-                  {Object.entries(fields).map(([key, val]) => val && (
-                    <div key={key}>
-                      <p className="font-mono text-[8px] tracking-widest text-muted mb-1">
-                        {key.replace(/_/g, ' ').toUpperCase()}
-                      </p>
-                      <p className="text-xs text-text">{Array.isArray(val) ? val.join(', ') : val}</p>
-                    </div>
-                  ))}
-                </div>
-                {parties.length > 0 && (
-                  <div className="px-4 pb-4">
-                    <p className="font-mono text-[8px] tracking-widest text-muted mb-2">PARTIES</p>
-                    <div className="flex flex-wrap gap-1">
-                      {parties.map((p, i) => (
-                        <span key={i} className="font-mono text-[9px] px-2 py-0.5 rounded border border-purple/30 bg-purple/5 text-purple">{p}</span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Unusual clauses — the money moment */}
-            {unusual.length > 0 && (
-              <motion.div
-                initial={{ opacity: 0, scale: 0.98 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ delay: 0.2 }}
-                className="rounded-xl border border-amber/30 bg-amber/5 overflow-hidden"
-              >
-                <div className="px-4 py-3 border-b border-amber/20 flex items-center gap-2">
-                  <div className="w-1.5 h-1.5 rounded-full bg-amber animate-pulse" />
-                  <p className="font-mono text-[9px] tracking-widest text-amber">UNUSUAL CLAUSES DETECTED</p>
-                </div>
-                <div className="p-4 space-y-2">
-                  {unusual.map((clause, i) => (
-                    <div key={i} className="flex gap-2">
-                      <span className="font-mono text-[9px] text-amber shrink-0 mt-0.5">⚠</span>
-                      <p className="text-xs text-amber/80 leading-relaxed">{clause}</p>
-                    </div>
-                  ))}
-                </div>
-              </motion.div>
-            )}
-
-            {/* Risk flags */}
-            {risks.length > 0 && (
-              <div className="rounded-xl border border-red/30 bg-red/5 overflow-hidden">
-                <div className="px-4 py-3 border-b border-red/20 flex items-center gap-2">
-                  <div className="w-1.5 h-1.5 rounded-full bg-red animate-pulse" />
-                  <p className="font-mono text-[9px] tracking-widest text-red">RISK FLAGS</p>
-                </div>
-                <div className="p-4 space-y-2">
-                  {risks.map((risk, i) => (
-                    <div key={i} className="flex gap-2">
-                      <span className="font-mono text-[9px] text-red shrink-0 mt-0.5">✗</span>
-                      <p className="text-xs text-red/80 leading-relaxed">{risk}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Draft response */}
-            {result.draft_response && (
-              <div className="rounded-xl border border-b1 bg-s1/80 overflow-hidden">
-                <div className="px-4 py-3 border-b border-b1">
-                  <p className="font-mono text-[9px] tracking-widest text-muted">SUGGESTED RESPONSE</p>
-                </div>
-                <div className="p-4">
-                  <p className="text-xs text-muted2 leading-relaxed">{result.draft_response}</p>
-                </div>
-              </div>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
+            </dl>
+          )}
+          <List title="Parties" items={extracted.key_entities?.parties} />
+          <List title="Unusual clauses" items={extracted.unusual_clauses ?? extracted.extracted_fields?.unusual_clauses} problem />
+          <List title="Risks" items={extracted.risk_flags ?? extracted.extracted_fields?.risk_flags} problem />
+          {result.draft_response && <div><h3>Suggested reply</h3><p className="pre">{result.draft_response}</p></div>}
+          {result.id && <button type="button" className="btn btn-secondary" onClick={() => go('review', result.id)}>Review it</button>}
+        </div>
+      )}
+    </section>
   )
 }

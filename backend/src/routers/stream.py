@@ -114,7 +114,9 @@ async def stream_process(
         save_item, business_id=business.id, original_text=body.original_text,
         item_type=body.item_type, source="stream",
     )
-    return follow_response(item.id, user.id)
+    user_id = user.id
+    await db.close()  # see stream_item
+    return follow_response(item.id, user_id)
 
 
 @router.get("/{item_id}", dependencies=[Depends(require_item_access)])
@@ -122,6 +124,11 @@ async def stream_item(
     item_id: uuid.UUID,
     after: int = Query(0, ge=0),
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """Follow an existing item, from the event after `after`."""
-    return follow_response(item_id, user.id, after)
+    user_id = user.id
+    # The request's session would otherwise stay in a transaction until the stream ends. That
+    # keeps a pool connection busy and blocks CREATE INDEX CONCURRENTLY, which the worker may need.
+    await db.close()
+    return follow_response(item_id, user_id, after)

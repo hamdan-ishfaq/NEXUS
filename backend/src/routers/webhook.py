@@ -122,9 +122,7 @@ async def sendgrid_webhook(
         return JSONResponse({"status": "ignored", "reason": "empty body"})
 
     logger.info(
-        f"[WEBHOOK:sendgrid] Received email from={sender} "
-        f"subject='{subject[:50]}' business={business_id} "
-        f"chars={len(original_text)}"
+        f"[WEBHOOK:sendgrid] Received email business={business_id} chars={len(original_text)}"
     )
 
     headers = HeaderParser().parsestr(str(form.get("headers", "")))
@@ -160,7 +158,7 @@ async def mailgun_webhook(
     if not original_text:
         return JSONResponse({"status": "ignored", "reason": "empty body"})
 
-    logger.info(f"[WEBHOOK:mailgun] from={sender} subject='{subject[:50]}' business={business_id}")
+    logger.info(f"[WEBHOOK:mailgun] Received email business={business_id}")
 
     return await _save(
         request, business_id,

@@ -1,25 +1,25 @@
 import { createContext, useContext, useState, useEffect } from 'react'
 import { LOGOUT_EVENT, clearSession } from './api'
+import { loadSamples } from './loadSamples'
+import { skipTourSteps } from './useTour'
 
 const AuthContext = createContext(null)
 
 const API = ''
 
-export function AuthProvider({ children }) {
-  const [user, setUser]   = useState(null)
-  const [loading, setLoading] = useState(true)
+function storedUser() {
+  if (!localStorage.getItem('nexus_token')) return null
+  try {
+    return JSON.parse(localStorage.getItem('nexus_user'))
+  } catch {
+    return null
+  }
+}
 
-  // On mount — restore session from localStorage
-  useEffect(() => {
-    const token      = localStorage.getItem('nexus_token')
-    const stored     = localStorage.getItem('nexus_user')
-    if (token && stored) {
-      try {
-        setUser(JSON.parse(stored))
-      } catch {}
-    }
-    setLoading(false)
-  }, [])
+export function AuthProvider({ children }) {
+  // Restore the session from localStorage before the first render.
+  const [user, setUser] = useState(storedUser)
+  const loading = false
 
   // apiFetch sends this when the server rejects the token (401)
   useEffect(() => {
@@ -67,13 +67,31 @@ export function AuthProvider({ children }) {
     return data
   }
 
+  // A throwaway workspace with one invented message already on its way.
+  const openDemo = async () => {
+    const res = await fetch(`${API}/auth/demo`, { method: 'POST' })
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'The demo could not be opened')
+    const data = await res.json()
+    localStorage.setItem('nexus_token', data.access_token)
+    try {
+      await loadSamples(data.business_id, 1)
+    } catch (err) {
+      clearSession()
+      throw err
+    }
+    skipTourSteps(data.user_id, ['doc', 'message'])
+    localStorage.setItem('nexus_user', JSON.stringify(data))
+    window.location.hash = '/review'
+    setUser(data)
+  }
+
   const logout = () => {
     clearSession()
     setUser(null)
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, register, openDemo, logout }}>
       {children}
     </AuthContext.Provider>
   )

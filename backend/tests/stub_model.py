@@ -20,7 +20,7 @@ failures: dict[str, list] = {}  # step -> exceptions to raise, one per call
 ANSWERS = {
     "TRIAGE": {"category": "support", "urgency": 2, "confidence": 0.9, "reasoning": "x"},
     "RESEARCH": {"summary": "An order question.", "key_facts": []},
-    "DRAFT": {"response": "Your order ships on Monday.", "confidence": 0.9},
+    "DRAFT": {"response": "Your order ships on Monday.", "confidence": 0.9, "answers_everything": True},
 }
 
 
@@ -37,17 +37,14 @@ def _step(name: str, prompt: str) -> None:
         raise failures[name].pop(0)
 
 
-def run_agent_loop(system_prompt, user_message, tools, max_iterations=4, agent_name="agent"):
+def run_agent_loop(system_prompt, user_message, tools, answer, max_iterations=4, agent_name="agent", fast=False):
     _step(agent_name, user_message)
     if agent_name == "DRAFT":
         prompts.append(user_message)
+    if agent_name == "QUALITY":
+        score = re.search(r"score=([\d.]+)", os.getenv("STUB_QUALITY", "") or "score=0.9").group(1)
+        return json.dumps({"score": float(score), "critique": ""}), []
     return json.dumps(ANSWERS[agent_name]), []
-
-
-def llm_call(messages, model_tier="fast"):
-    _step("quality", messages[-1]["content"])
-    score = re.search(r"score=([\d.]+)", os.getenv("STUB_QUALITY", "") or "score=0.9").group(1)
-    return json.dumps({"score": float(score), "critique": ""})
 
 
 def reset() -> None:
@@ -59,6 +56,5 @@ def reset() -> None:
 
 
 def install(setattr_=setattr) -> None:
-    for module in (triage, research, draft):
+    for module in (triage, research, draft, quality):
         setattr_(module, "run_agent_loop", run_agent_loop)
-    setattr_(quality, "llm_call", llm_call)

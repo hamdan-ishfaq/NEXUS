@@ -11,7 +11,9 @@ from sqlalchemy import and_, func, or_, select, update
 
 from src import jobs, syncdb
 from src.config import get_settings
-from src.db import Item, ItemStatus, Outbox
+from src.db import Item, ItemAction, ItemStatus, Outbox
+from src.services.actions import UNCLEAR_NOTE as ACTION_UNCLEAR
+from src.services.demo import delete_expired
 from src.services.outbox import UNCLEAR_NOTE
 from src.services.processing import ACTIVE, add_event
 
@@ -63,6 +65,16 @@ def sweep() -> dict:
             .where(Outbox.status == "sending", Outbox.lease_expires_at < func.now())
             .values(status="unclear", last_error=UNCLEAR_NOTE)
         ).rowcount
+        unclear += session.execute(
+            update(ItemAction)
+            .where(ItemAction.status == "running", ItemAction.lease_expires_at < func.now())
+            .values(status="unclear", result=ACTION_UNCLEAR)
+        ).rowcount
+        actions = session.execute(
+            update(ItemAction)
+            .where(ItemAction.status == "approved", ItemAction.queued_at < stale)
+            .values(queued_at=now).returning(ItemAction.id)
+        ).scalars().all()
         messages = session.execute(
             select(Outbox.id).where(Outbox.status == "pending",
                                     Outbox.next_attempt_at <= func.now())
@@ -74,10 +86,16 @@ def sweep() -> dict:
         jobs.publish(jobs.PROCESS, item_id)
     for item_id in resumes:
         jobs.publish(jobs.RESUME, item_id)
+    for action_id in actions:
+        jobs.publish(jobs.ACT, action_id)
     for message_id in messages:
         jobs.publish(jobs.DELIVER, message_id)
     result = {"failed": len(dead), "items": len(items), "resumes": len(resumes),
-              "unclear": unclear, "messages": len(messages)}
+              "unclear": unclear, "messages": len(messages), "actions": len(actions)}
+    try:
+        delete_expired()
+    except Exception:
+        logger.exception("[SWEEP] Could not remove expired demo workspaces")
     if any(result.values()):
         logger.info("[SWEEP] %s", result)
     return result

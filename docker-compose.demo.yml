@@ -1,0 +1,13 @@
+# One-process demo mode in 512 MB, as on a free host: the API runs the jobs and
+# the schedule itself, and no worker or scheduler container starts.
+#   docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build
+services:
+  backend:
+    environment:
+      RUN_JOBS_IN_API: "true"
+    mem_limit: 512m
+    memswap_limit: 512m
+  worker:
+    profiles: ["separate"]
+  scheduler:
+    profiles: ["separate"]

@@ -1,0 +1,35 @@
+# Render Blueprint: one free web service in one-process demo mode.
+# docs/deployment.md explains each step and what the free plan cannot do.
+services:
+  - type: web
+    name: nexus-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health/live
+    autoDeployTrigger: "off"   # .github/workflows/deploy.yml deploys, after CI and migrations
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: RUN_JOBS_IN_API
+        value: "true"
+      - key: DEMO_MODE
+        value: "true"          # one-click workspaces, daily message limits
+      - key: SWEEP_SECONDS
+        value: "900"           # lets the free database sleep between sweeps
+      - key: SECRET_KEY
+        generateValue: true
+      - key: WEBHOOK_SECRET
+        generateValue: true
+      - key: HEALTH_TOKEN
+        generateValue: true
+      - key: DATABASE_URL       # Neon, direct connection string
+        sync: false
+      - key: REDIS_URL          # Upstash, rediss://...
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS    # your Vercel address
+        sync: false

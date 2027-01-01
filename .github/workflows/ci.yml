@@ -37,7 +37,6 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://nexus:nexus_password@localhost:5432/nexus_db
       NEXUS_TEST_DATABASE_URL: postgresql+asyncpg://nexus:nexus_password@localhost:5432/nexus_db
       REDIS_URL: redis://localhost:6379/0
-      GROK_API_KEY: test-key-not-used-in-unit-tests
       ALLOWED_ORIGINS: http://localhost:5173
       ENVIRONMENT: test
 
@@ -52,13 +51,19 @@ jobs:
       - name: Install uv
         run: curl -LsSf https://astral.sh/uv/install.sh | sh && echo "$HOME/.local/bin" >> $GITHUB_PATH
 
-      - name: Install deps (no ML extras in CI — no GPU)
+      - name: Install deps
         working-directory: backend
-        run: uv pip install --system -e ".[dev]"
+        run: uv pip install --system -r requirements.lock -e ".[dev]"
+
+      - name: The lock file matches pyproject.toml
+        working-directory: backend
+        run: |
+          uv pip compile -q pyproject.toml --python-version 3.11.9 --python-platform linux -o requirements.lock --no-header
+          git diff --exit-code requirements.lock
 
       - name: Lint
         working-directory: backend
-        run: ruff check src/ tests/
+        run: ruff check .
 
       - name: Run tests
         working-directory: backend
@@ -77,6 +82,9 @@ jobs:
       - name: Install
         working-directory: frontend
         run: npm ci
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
       - name: Test
         working-directory: frontend
         run: npm test
@@ -84,3 +92,157 @@ jobs:
       - name: Build
         working-directory: frontend
         run: npm run build
+
+  # ── Production image ───────────────────────────────────────────────────
+  image:
+    name: Image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t nexus-backend backend
+      - name: No root, no GPU packages
+        run: |
+          test "$(docker run --rm nexus-backend id -u)" != 0
+          docker run --rm nexus-backend python -c "
+          from importlib.metadata import distributions
+          bad = [d.name for d in distributions() if d.name.lower().startswith(('torch', 'nvidia', 'cuda'))]
+          assert not bad, bad"
+          docker image inspect nexus-backend --format '{{.Size}}' | awk '{printf "image size: %.0f MB\n", $1/1e6}'
+      - name: Embeddings match the ones existing indexes were built with
+        run: docker run --rm -v "$PWD/backend/tests:/app/tests:ro" nexus-backend python tests/check_reference_vectors.py
+      - name: Scan the image (report)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: nexus-backend
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+      - name: Scan the image (fail on critical with a fix)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: nexus-backend
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  # ── The whole stack, with a stand-in for the language model ─────────────
+  stack:
+    name: Stack (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: separate worker
+            files: docker-compose.yml:docker-compose.ci.yml
+            log: worker
+          - mode: one process in 512 MB
+            files: docker-compose.yml:docker-compose.demo.yml:docker-compose.ci-demo.yml
+            log: backend
+    env:
+      COMPOSE_FILE: ${{ matrix.files }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start
+        run: |
+          cp backend/.env.example backend/.env
+          docker compose up -d --build
+      - name: Send a message and approve it
+        run: python3 backend/scripts/smoke_test.py http://127.0.0.1:8002
+      - name: The knowledge base was searched
+        run: docker compose logs ${{ matrix.log }} | grep "\[CONTEXT\] Found"
+      - name: Memory in use
+        run: |
+          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+          test "$(docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' $(docker compose ps -q backend))" = "false 0"
+      - name: Logs
+        if: failure()
+        run: docker compose logs --tail 200
+
+  # ── Known vulnerabilities in dependencies ──────────────────────────────
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Python runtime dependencies
+        # Anything new fails this job. The ignored ones, as checked in 2027-01:
+        #  - fixed only in LangChain 1.x / LangGraph 1.x, which this code is not
+        #    on yet: PYSEC-2026-76, -77, -83, -2192, -2193, -2562, -2573, -2574,
+        #    -3635, CVE-2026-115883. The two checkpoint ones (-83, -2573) matter
+        #    only to someone who can already write to the database.
+        #  - LangGraph server client, not used: PYSEC-2026-2194, -2575, -4240
+        #  - no fixed release: ecdsa (-1325), python-jose (-4298, only with
+        #    public keys; HS256 is used), orjson, pillow
+        run: |
+          pip install -q pip-audit
+          ignore=""
+          for id in PYSEC-2026-76 PYSEC-2026-77 PYSEC-2026-83 PYSEC-2026-2192 PYSEC-2026-2193 \
+                    PYSEC-2026-2562 PYSEC-2026-2573 PYSEC-2026-2574 PYSEC-2026-3635 \
+                    CVE-2026-115883 PYSEC-2026-2194 PYSEC-2026-2575 PYSEC-2026-4240 \
+                    PYSEC-2026-1325 PYSEC-2026-4298 PYSEC-2026-4403 PYSEC-2026-4404 \
+                    PYSEC-2026-4405 PYSEC-2026-4406 CVE-2026-137940; do
+            ignore="$ignore --ignore-vuln $id"
+          done
+          pip-audit -r backend/requirements.lock --no-deps --disable-pip $ignore
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Frontend runtime dependencies (report only)
+        working-directory: frontend
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+
+  # ── Browser test ───────────────────────────────────────────────────────
+  browser:
+    name: Browser test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: nexus
+          POSTGRES_PASSWORD: nexus_password
+          POSTGRES_DB: nexus_db
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://nexus:nexus_password@localhost:5432/nexus_db
+      REDIS_URL: redis://localhost:6379/0
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install backend
+        working-directory: backend
+        run: pip install -q uv && uv pip install --system -r requirements.lock -e ".[dev]"
+      - name: Install frontend
+        working-directory: frontend
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Run
+        working-directory: frontend
+        run: npm run e2e

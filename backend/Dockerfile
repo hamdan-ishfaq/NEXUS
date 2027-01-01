@@ -1,35 +1,39 @@
-# ── Layer 1: CUDA base (cached forever) ──────────────────────────────────
-FROM nvidia/cuda:12.1.1-runtime-ubuntu22.04
+# One image for the API, the worker, the scheduler and the migration step.
+# CPU only.
+ARG PYTHON_IMAGE=python:3.11-slim-bookworm
 
-ENV DEBIAN_FRONTEND=noninteractive
-ENV PYTHONUNBUFFERED=1
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PATH="/root/.local/bin:$PATH"
-ENV UV_HTTP_TIMEOUT=300
+# ── Dependencies ─────────────────────────────────────────────────────────
+FROM ${PYTHON_IMAGE} AS deps
+WORKDIR /build
+COPY requirements.lock .
+RUN pip install --no-cache-dir uv \
+ && python -m venv --without-pip /opt/venv \
+ && uv pip install --no-cache --python /opt/venv/bin/python -r requirements.lock
 
-# System deps
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3.10 python3.10-dev python3-pip python3.10-venv \
-    curl build-essential git \
-    && rm -rf /var/lib/apt/lists/*
+# ── Embedding model (src/services/embeddings.py has the same revision) ───
+FROM ${PYTHON_IMAGE} AS model
+COPY fetch_model.py /tmp/fetch_model.py
+RUN python /tmp/fetch_model.py /opt/model
 
-RUN update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.10 1 \
-    && update-alternatives --install /usr/bin/python python /usr/bin/python3.10 1
-
-# ── Layer 2: uv ──────────────────────────────────────────────────────────
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh && \
-    ln -s /root/.local/bin/uv /usr/local/bin/uv && \
-    ln -s /root/.local/bin/uvx /usr/local/bin/uvx
-
-# ── Layer 3: Python deps (cached until pyproject.toml changes) ───────────
+# ── Runtime ──────────────────────────────────────────────────────────────
+FROM ${PYTHON_IMAGE}
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH=/opt/venv/bin:$PATH \
+    EMBEDDING_MODEL_DIR=/opt/model \
+    KB_BASE_PATH=/app/data/kb \
+    HF_HOME=/app/data/hf \
+    MALLOC_ARENA_MAX=2
+RUN useradd --uid 1000 --create-home app
 WORKDIR /app
-COPY pyproject.toml .
-RUN uv pip install --system hatchling && uv pip install --system ".[ml,dev]"
-
-# ── Layer 4: App source (re-copied on every code change) ─────────────────
-COPY src/ ./src/
-COPY alembic/ ./alembic/
+COPY --from=deps /opt/venv /opt/venv
+COPY --from=model /opt/model /opt/model
 COPY alembic.ini .
-
+COPY alembic/ ./alembic/
+COPY src/ ./src/
+RUN mkdir -p /app/data/kb && chown -R app:app /app/data
+USER app
 EXPOSE 8000
-CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health/live' % os.getenv('PORT', '8000'), timeout=4)"
+CMD ["sh", "-c", "exec uvicorn src.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

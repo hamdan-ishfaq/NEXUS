@@ -1,67 +1,63 @@
+# The whole backend on any machine with Docker, no GPU needed:
+#   cp backend/.env.example backend/.env    (add your GROQ_API_KEY)
+#   docker compose up -d --build
+# These are local settings with example passwords, not a production setup.
+# Variants: docker-compose.demo.yml (one container).
+
+x-app: &app
+  image: nexus-backend
+  env_file:
+    - ./backend/.env
+  environment: &app-environment
+    DATABASE_URL: postgresql+asyncpg://nexus:nexus_password@db:5432/nexus_db
+    REDIS_URL: redis://cache:6379/0
+    KB_BASE_PATH: /app/data/kb
+  volumes:
+    - nexus_data:/app/data
+
 services:
-  backend:
-    image: nexus-backend
+  # Runs once, before anything that reads the database.
+  migrate:
+    <<: *app
     build:
       context: ./backend
-      dockerfile: Dockerfile
-    ports:
-      - "8002:8000"
-    volumes:
-      - ./backend/src:/app/src
-      - ./backend/alembic:/app/alembic
-      - ./data:/app/data
-      - ${HOME}/.cache/huggingface:/root/.cache/huggingface
-    env_file:
-      - ./backend/.env
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://nexus:nexus_password@db:5432/nexus_db
-      - REDIS_URL=redis://cache:6379/0
+    command: alembic upgrade head
     depends_on:
       db:
         condition: service_healthy
+    restart: "no"
+
+  backend:
+    <<: *app
+    pull_policy: never
+    ports:
+      - "127.0.0.1:8002:8000"
+    depends_on: &after-migration
+      migrate:
+        condition: service_completed_successfully
       cache:
         condition: service_healthy
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
     restart: unless-stopped
 
-  # Runs the pipeline and sends replies. Same image and settings as the API.
-  worker: &background
-    image: nexus-backend
+  # Runs the pipeline and sends replies.
+  worker:
+    <<: *app
+    pull_policy: never
     command: celery -A src.worker worker --loglevel=info --concurrency=2
-    volumes:
-      - ./backend/src:/app/src
-      - ./data:/app/data
-      - ${HOME}/.cache/huggingface:/root/.cache/huggingface
-    env_file:
-      - ./backend/.env
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://nexus:nexus_password@db:5432/nexus_db
-      - REDIS_URL=redis://cache:6379/0
-    depends_on:
-      db:
-        condition: service_healthy
-      cache:
-        condition: service_healthy
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
+    depends_on: *after-migration
+    healthcheck:
+      disable: true   # no web server here; /health/ready on the API reports it
     restart: unless-stopped
 
   # Sweeps for stuck work and polls Gmail. Run exactly one.
   scheduler:
-    <<: *background
+    <<: *app
+    pull_policy: never
     command: celery -A src.worker beat --loglevel=info -s /tmp/celerybeat-schedule
-    deploy: {}
+    depends_on: *after-migration
+    healthcheck:
+      disable: true
+    restart: unless-stopped
 
   db:
     image: postgres:15-alpine
@@ -70,29 +66,30 @@ services:
       POSTGRES_PASSWORD: nexus_password
       POSTGRES_DB: nexus_db
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - nexus_pg_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U nexus -d nexus_db"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
     restart: unless-stopped
 
   cache:
     image: redis:7-alpine
     ports:
-      - "6380:6379"
+      - "127.0.0.1:6380:6379"
     volumes:
       - nexus_redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
     restart: unless-stopped
 
 volumes:
   nexus_pg_data:
   nexus_redis_data:
+  nexus_data:

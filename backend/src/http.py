@@ -18,6 +18,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 request_log = logging.getLogger("nexus.request")
 if not request_log.handlers:
+    request_log.propagate = False  # its lines are JSON already
     request_log.addHandler(logging.StreamHandler())
     request_log.setLevel(logging.INFO)
 
