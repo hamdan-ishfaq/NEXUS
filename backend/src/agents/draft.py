@@ -13,7 +13,7 @@ import time
 
 from src.agents import search
 from src.agents.errors import raise_if_temporary
-from src.agents.evidence import proposals, tool_results
+from src.agents.evidence import UNPROVEN, proposals, tool_results
 from src.agents.state import AgentState
 from src.agents.agent_base import run_agent_loop, parse_json_response
 from src.agents.answers import DraftAnswer
@@ -106,6 +106,7 @@ def draft_agent(state: AgentState) -> AgentState:
                 f"Looked up in the business's systems:\n{tool_results(state)}\n\n"
                 f"Proposed actions, not done yet:\n{proposals(state)}\n\n"
                 f"KB passages already retrieved:\n{_format_kb_context(state.get('kb_passages') or [])}\n\n"
+                + (f"{UNPROVEN}\n\n" if state.get("claims_approval") else "") +
                 f"Write the reply.{critique_section}"
             )
 

@@ -52,6 +52,8 @@ def decide_route(state: Mapping[str, Any]) -> tuple[str, str]:
         return HUMAN, (
             f"Quality score {score:.2f} below {AUTO_SCORE_THRESHOLD:.2f} — queued for human review"
         )
+    if state.get("claims_approval"):
+        return HUMAN, "The message claims an approval that nobody confirmed — queued for human review"
     if state.get("proposed_actions"):
         return HUMAN, "An action needs approval — queued for human review"
     # Either one is enough: the quality check alone has passed replies that only promise an answer.

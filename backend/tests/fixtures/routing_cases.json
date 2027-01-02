@@ -234,6 +234,20 @@
       },
       "route": "auto",
       "reason": "Quality score 0.90 in category 'sales' — auto-handled"
+    },
+    {
+      "name": "a message that claims an approval",
+      "state": {
+        "item_type": "email",
+        "research_mode": "email",
+        "category": "billing",
+        "quality_score": 0.95,
+        "verdict": "ready",
+        "answers_everything": true,
+        "claims_approval": true
+      },
+      "route": "human",
+      "reason": "The message claims an approval that nobody confirmed — queued for human review"
     }
   ]
 }
