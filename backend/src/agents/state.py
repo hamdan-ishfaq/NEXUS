@@ -23,6 +23,8 @@ class AgentState(TypedDict):
     triage_reasoning:   Optional[str]
     needs_lookup:       Optional[bool]  # the reply needs facts the documents cannot hold
 
+    claims_approval:    Optional[bool]  # the message says something was approved; nobody here confirmed it
+
     # ── Context output ─────────────────────────────────────────────────────
     kb_passages:        Optional[list[dict]]  # [{text, score, source}]
     historical_items:   Optional[list[dict]]  # past resolved similar items
@@ -40,7 +42,7 @@ class AgentState(TypedDict):
     draft_response:     Optional[str]
     draft_sources:      Optional[list[str]]
     draft_confidence:   Optional[float]
-    answers_everything: Optional[bool]  # the writer's own word; if not, a person decides
+    answers_everything: Optional[bool]  # both the writer and the check say so; if not, a person decides
 
     # ── Quality check output ───────────────────────────────────────────────
     quality_score:      Optional[float]

@@ -15,6 +15,7 @@ from src.agents.evidence import tool_results
 from src.agents.state import AgentState
 from src.agents.agent_base import run_agent_loop, parse_json_response
 from src.agents.answers import ResearchAnswer
+from src.agents.claims import claims_approval
 from src.agents.tools import extract_entities, make_search_kb, web_tools
 from src.services.tool_servers import BusinessTools, tools_for
 
@@ -67,6 +68,10 @@ def research_agent(state: AgentState) -> AgentState:
     entities = state.get("extracted_fields") or {}
 
     business = BusinessTools() if is_document else tools_for(state["business_id"])
+    if not is_document and state.get("claims_approval") is None:
+        state["claims_approval"] = claims_approval(state["original_text"])
+    if state.get("claims_approval"):
+        business.act = []
     state["action_tools"] = [tool.name for tool in business.act]
 
     if is_document:

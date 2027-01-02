@@ -11,7 +11,7 @@ import re
 import time
 from pathlib import Path
 
-from src.agents import draft, quality, research, triage
+from src.agents import claims, draft, quality, research, triage
 
 calls: list[str] = []          # step names, in order
 prompts: list[str] = []         # what the draft model was given
@@ -38,6 +38,8 @@ def _step(name: str, prompt: str) -> None:
 
 
 def run_agent_loop(system_prompt, user_message, tools, answer, max_iterations=4, agent_name="agent", fast=False):
+    if agent_name == "CLAIMS":   # part of the research step, not counted as its own
+        return json.dumps({"words": "", "unproven": False}), []
     _step(agent_name, user_message)
     if agent_name == "DRAFT":
         prompts.append(user_message)
@@ -56,5 +58,5 @@ def reset() -> None:
 
 
 def install(setattr_=setattr) -> None:
-    for module in (triage, research, draft, quality):
+    for module in (triage, claims, research, draft, quality):
         setattr_(module, "run_agent_loop", run_agent_loop)

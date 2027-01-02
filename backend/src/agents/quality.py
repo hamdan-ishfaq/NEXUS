@@ -115,6 +115,9 @@ def quality_agent(state: AgentState) -> AgentState:
         if verdict not in VERDICTS or (verdict == "ready" and not passes):
             verdict = "ready" if passes else "rewrite"
         state["verdict"] = verdict
+        # A second opinion: the writer has called replies complete that only promise an answer.
+        if result.get("leaves_open") is True:
+            state["answers_everything"] = False
         state["missing"] = result.get("missing") or "" if verdict == "needs_evidence" else ""
 
         logger.info(

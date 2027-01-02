@@ -44,6 +44,14 @@ class DraftAnswer(BaseModel):
 
 class QualityAnswer(BaseModel):
     score: float = Field(description="0.0 to 1.0")
+    leaves_open: bool = Field(description=(
+        "True if the draft leaves any question or request of the customer without an answer, says something is "
+        "not known, or says that a colleague will reply, check or follow up. Judge the text, not its tone."))
     verdict: Literal["ready", "rewrite", "needs_evidence", "needs_person"]
     critique: str = Field("", description="What to fix, if it is not ready")
     missing: str = Field("", description="Only for needs_evidence: the missing fact or action")
+
+
+class ClaimAnswer(BaseModel):
+    words: str = Field(description="The words of the message that decide it, copied. Empty if there are none")
+    unproven: bool = Field(description="True if at least one of the four points applies")
